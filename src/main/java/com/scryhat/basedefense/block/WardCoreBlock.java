@@ -26,6 +26,9 @@ import net.minecraft.world.phys.BlockHitResult;
  *
  * <p>Right-click with a fuel item (see {@link ModTags#WARD_CORE_FUEL}) to add one; sneak-right-click
  * to add the whole stack. Right-click with an empty hand to see its status.
+ *
+ * <p>While powered it calls every hostile mob within {@link WardCoreBlockEntity#ATTRACT_RADIUS} blocks to it.
+ * If one reaches the core and strikes it, the core shuts off and all of its fuel is lost.
  */
 public class WardCoreBlock extends BaseEntityBlock {
 	public static final BooleanProperty POWERED = BlockStateProperties.POWERED;

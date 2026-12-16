@@ -1,8 +1,15 @@
 package com.scryhat.basedefense.block;
 
+import com.scryhat.basedefense.entity.ai.WardCoreAttractGoal;
 import com.scryhat.basedefense.registry.ModBlockEntities;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -11,6 +18,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.AABB;
 
 public class WardCoreBlockEntity extends BlockEntity {
 	/** Ticks of operation one fuel item provides (10 seconds while testing). */
@@ -20,6 +28,10 @@ public class WardCoreBlockEntity extends BlockEntity {
 	public static final int MAX_FUEL_TICKS = TICKS_PER_FUEL * MAX_FUEL_ITEMS;
 	/** How often (in ticks) to re-check the column above for sky access. */
 	private static final int SKY_CHECK_INTERVAL = 20;
+	/** How far (in blocks, any direction) a powered core calls hostile mobs from. */
+	public static final double ATTRACT_RADIUS = 32.0;
+	/** How often (in ticks) to call nearby hostile mobs toward the core. */
+	private static final int ATTRACT_INTERVAL = 20;
 
 	private int fuelTicks;
 	private boolean hasSky;
@@ -43,6 +55,41 @@ public class WardCoreBlockEntity extends BlockEntity {
 
 		if (state.getValue(WardCoreBlock.POWERED) != powered) {
 			level.setBlock(pos, state.setValue(WardCoreBlock.POWERED, powered), Block.UPDATE_ALL);
+		}
+
+		if (powered && core.tickCounter % ATTRACT_INTERVAL == 0) {
+			attractMonsters(level, pos);
+		}
+	}
+
+	/** Calls every hostile mob in range toward the core; they will try to reach it and strike it. */
+	private static void attractMonsters(Level level, BlockPos pos) {
+		AABB area = new AABB(pos).inflate(ATTRACT_RADIUS);
+		for (Mob mob : level.getEntitiesOfClass(Mob.class, area,
+				mob -> mob instanceof Enemy && mob.isAlive() && !mob.isNoAi())) {
+			WardCoreAttractGoal.lure(mob, pos);
+		}
+	}
+
+	public boolean isPowered() {
+		return !isRemoved() && getBlockState().getValue(WardCoreBlock.POWERED);
+	}
+
+	/** A mob has hit the core: it shuts off at once and all of its fuel is lost. */
+	public void onStruck() {
+		if (level == null || level.isClientSide()) {
+			return;
+		}
+		fuelTicks = 0;
+		setChanged();
+		BlockState state = getBlockState();
+		if (state.getValue(WardCoreBlock.POWERED)) {
+			level.setBlock(worldPosition, state.setValue(WardCoreBlock.POWERED, false), Block.UPDATE_ALL);
+		}
+		level.playSound(null, worldPosition, SoundEvents.BEACON_DEACTIVATE, SoundSource.BLOCKS, 1.0F, 1.0F);
+		if (level instanceof ServerLevel serverLevel) {
+			serverLevel.sendParticles(ParticleTypes.LARGE_SMOKE, worldPosition.getX() + 0.5, worldPosition.getY() + 1.0,
+					worldPosition.getZ() + 0.5, 12, 0.3, 0.2, 0.3, 0.02);
 		}
 	}
 

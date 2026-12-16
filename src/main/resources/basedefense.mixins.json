@@ -3,6 +3,7 @@
 	"package": "com.scryhat.basedefense.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
+		"MobAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1
