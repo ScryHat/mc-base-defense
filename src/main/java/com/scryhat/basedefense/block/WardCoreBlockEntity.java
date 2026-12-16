@@ -29,7 +29,7 @@ public class WardCoreBlockEntity extends BlockEntity {
 	/** How often (in ticks) to re-check the column above for sky access. */
 	private static final int SKY_CHECK_INTERVAL = 20;
 	/** How far (in blocks, any direction) a powered core calls hostile mobs from. */
-	public static final double ATTRACT_RADIUS = 32.0;
+	public static final double ATTRACT_RADIUS = 64.0;
 	/** How often (in ticks) to call nearby hostile mobs toward the core. */
 	private static final int ATTRACT_INTERVAL = 20;
 

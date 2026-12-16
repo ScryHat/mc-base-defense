@@ -12,6 +12,9 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.util.LandRandomPos;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
@@ -33,7 +36,8 @@ import net.minecraft.world.phys.Vec3;
  * <p>It runs at the highest priority, but steps aside while the mob is targeting a player it can see
  * nearby, so players near a mob still get attacked first. When the mob cannot make progress toward the
  * core it digs through the blocks in its way (needs the {@code mobGriefing} game rule; blocks in
- * {@link ModTags#WARD_CORE_MOB_PROOF} and unbreakable blocks are never broken).
+ * {@link ModTags#WARD_CORE_MOB_PROOF} and unbreakable blocks are never broken). A core beyond the mob's
+ * follow range is approached in short legs, without digging, until it is close enough to path to.
  */
 public class WardCoreAttractGoal extends Goal {
 	/** A lure lasts this long without being refreshed by the core. */
@@ -59,7 +63,18 @@ public class WardCoreAttractGoal extends Goal {
 	private static final double BREAK_REACH_SQR = 3.0 * 3.0;
 	private static final int BREAK_SWING_INTERVAL = 8;
 
+	/** Path straight to the core only when it is this much inside the mob's follow range. */
+	private static final double PATH_RANGE_MARGIN = 4.0;
+	/** Mobs with a tiny follow range still path straight to a core this close. */
+	private static final double MIN_DIRECT_RANGE = 12.0;
+	/** Length of each leg when walking toward a far-off core. */
+	private static final int MIN_LEG_LENGTH = 6;
+	private static final int MAX_LEG_LENGTH = 16;
+	private static final int WAYPOINT_VERTICAL_RANGE = 7;
+	private static final double WAYPOINT_ARRIVED_SQR = 2.0 * 2.0;
+
 	private final Mob mob;
+	private Vec3 waypoint;
 	private BlockPos corePos;
 	private long luredUntil;
 	private int repathCooldown;
@@ -146,6 +161,7 @@ public class WardCoreAttractGoal extends Goal {
 	@Override
 	public void stop() {
 		mob.getNavigation().stop();
+		waypoint = null;
 		windup = 0;
 		cancelBreaking();
 	}
@@ -183,6 +199,13 @@ public class WardCoreAttractGoal extends Goal {
 		}
 
 		mob.getLookControl().setLookAt(x, y, z);
+
+		if (isBeyondPathRange()) {
+			tickTravel();
+			return;
+		}
+		waypoint = null;
+
 		if (--repathCooldown <= 0) {
 			repathCooldown = adjustedTickDelay(REPATH_INTERVAL);
 			mob.getNavigation().moveTo(x, corePos.getY(), z, SPEED);
@@ -201,6 +224,57 @@ public class WardCoreAttractGoal extends Goal {
 	/** Roughly melee reach: the mob's hitbox, grown by a block sideways, touches the core. */
 	private boolean inReach() {
 		return mob.getBoundingBox().inflate(1.0, 0.5, 1.0).intersects(new AABB(corePos));
+	}
+
+	// --- Travelling from far away -------------------------------------------------------------------
+
+	/** The mob's follow range: how far its pathfinder will plan. */
+	private double followRange() {
+		return mob.getAttributeValue(Attributes.FOLLOW_RANGE);
+	}
+
+	/** True when the core is too far for the mob to plan a path straight to it. */
+	private boolean isBeyondPathRange() {
+		double range = Math.max(MIN_DIRECT_RANGE, followRange() - PATH_RANGE_MARGIN);
+		return mob.distanceToSqr(Vec3.atCenterOf(corePos)) > range * range;
+	}
+
+	/**
+	 * Walks toward a far-off core one leg at a time: picks a reachable spot a short way toward the core,
+	 * walks there, then picks the next. No digging out here; if a leg gets stuck it just picks another.
+	 */
+	private void tickTravel() {
+		boolean stuck = isStuck();
+		boolean arrived = waypoint != null && mob.distanceToSqr(waypoint) < WAYPOINT_ARRIVED_SQR;
+		if (waypoint == null || arrived || stuck || (mob.getNavigation().isDone() && repathCooldown <= 1)) {
+			waypoint = pickWaypoint();
+			repathCooldown = 0;
+			if (stuck) {
+				resetProgress();
+			}
+		}
+		if (--repathCooldown <= 0) {
+			repathCooldown = adjustedTickDelay(REPATH_INTERVAL);
+			mob.getNavigation().moveTo(waypoint.x, waypoint.y, waypoint.z, SPEED);
+		}
+	}
+
+	private Vec3 pickWaypoint() {
+		Vec3 target = Vec3.atCenterOf(corePos);
+		int leg = Math.clamp((long) (followRange() - PATH_RANGE_MARGIN), MIN_LEG_LENGTH, MAX_LEG_LENGTH);
+		if (mob instanceof PathfinderMob pathfinder) {
+			Vec3 pos = LandRandomPos.getPosTowards(pathfinder, leg, WAYPOINT_VERTICAL_RANGE, target);
+			if (pos != null) {
+				return pos;
+			}
+		}
+		// Not a land pathfinder, or no good spot found: head straight toward the core at the mob's height.
+		Vec3 here = mob.position();
+		Vec3 flat = new Vec3(target.x - here.x, 0.0, target.z - here.z);
+		if (flat.lengthSqr() < 1.0E-4) {
+			return target;
+		}
+		return here.add(flat.normalize().scale(leg));
 	}
 
 	// --- Getting stuck -------------------------------------------------------------------------------
