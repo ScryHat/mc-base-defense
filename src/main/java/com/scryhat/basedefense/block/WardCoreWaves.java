@@ -7,13 +7,17 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.EntityTypeTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.SpawnPlacements;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
@@ -60,6 +64,17 @@ public final class WardCoreWaves {
 		return spawned;
 	}
 
+	/**
+	 * Base gear for a wave mob. Mobs that burn in daylight get a leather helmet so daytime waves still
+	 * arrive (a helmet the mob already spawned with is kept). It never drops, so waves can't be farmed for it.
+	 */
+	private static void equip(Mob mob) {
+		if (mob.typeHolder().is(EntityTypeTags.BURN_IN_DAYLIGHT) && mob.getItemBySlot(EquipmentSlot.HEAD).isEmpty()) {
+			mob.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+			mob.setDropChance(EquipmentSlot.HEAD, 0.0F);
+		}
+	}
+
 	private static boolean spawnOne(ServerLevel level, BlockPos corePos, EntityType<? extends Mob> type, RandomSource random) {
 		for (int attempt = 0; attempt < SPAWN_ATTEMPTS; attempt++) {
 			double angle = random.nextDouble() * Math.PI * 2.0;
@@ -77,6 +92,7 @@ public final class WardCoreWaves {
 			Mob mob = type.spawn(level, pos, EntitySpawnReason.EVENT);
 			if (mob != null) {
 				mob.setPersistenceRequired();
+				equip(mob);
 				WardCoreAttractGoal.lure(mob, corePos);
 				return true;
 			}
