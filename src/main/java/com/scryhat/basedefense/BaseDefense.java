@@ -1,8 +1,14 @@
 package com.scryhat.basedefense;
 
+import com.scryhat.basedefense.registry.ModBlockEntities;
+import com.scryhat.basedefense.registry.ModBlocks;
+
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
 
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.level.block.Blocks;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +26,12 @@ public class BaseDefense implements ModInitializer {
 		// This code runs as soon as Minecraft is in a mod-load-ready state.
 		// However, some things (like resources) may still be uninitialized.
 		// Proceed with mild caution.
+
+		ModBlocks.init();
+		ModBlockEntities.init();
+
+		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS)
+				.register(output -> output.insertAfter(Blocks.BEACON, ModBlocks.WARD_CORE));
 
 		LOGGER.info("Base Defense loaded");
 	}

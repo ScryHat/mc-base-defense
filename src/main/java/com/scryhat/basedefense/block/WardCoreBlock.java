@@ -1,0 +1,89 @@
+package com.scryhat.basedefense.block;
+
+import com.scryhat.basedefense.registry.ModBlockEntities;
+import com.scryhat.basedefense.registry.ModTags;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BaseEntityBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.phys.BlockHitResult;
+
+/**
+ * A single-block core that runs on fuel items and only operates with a clear view of the sky
+ * (same rule as a beacon beam: nothing fully opaque above it, except bedrock).
+ *
+ * <p>Right-click with a fuel item (see {@link ModTags#WARD_CORE_FUEL}) to add one; sneak-right-click
+ * to add the whole stack. Right-click with an empty hand to see its status.
+ */
+public class WardCoreBlock extends BaseEntityBlock {
+	public static final BooleanProperty POWERED = BlockStateProperties.POWERED;
+
+	public WardCoreBlock(Properties properties) {
+		super(properties);
+		registerDefaultState(stateDefinition.any().setValue(POWERED, false));
+	}
+
+	@Override
+	protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+		builder.add(POWERED);
+	}
+
+	@Override
+	public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
+		return new WardCoreBlockEntity(pos, state);
+	}
+
+	@Override
+	public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
+		return level.isClientSide() ? null : createTickerHelper(type, ModBlockEntities.WARD_CORE, WardCoreBlockEntity::serverTick);
+	}
+
+	@Override
+	protected InteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player,
+			InteractionHand hand, BlockHitResult hit) {
+		if (!stack.is(ModTags.WARD_CORE_FUEL)) {
+			return InteractionResult.TRY_WITH_EMPTY_HAND;
+		}
+		if (level.isClientSide()) {
+			return InteractionResult.SUCCESS;
+		}
+		if (!(level.getBlockEntity(pos) instanceof WardCoreBlockEntity core)) {
+			return InteractionResult.PASS;
+		}
+
+		int wanted = player.isShiftKeyDown() ? stack.getCount() : 1;
+		int added = core.addFuel(wanted);
+		if (added == 0) {
+			player.sendOverlayMessage(Component.translatable("block.basedefense.ward_core.full"));
+			return InteractionResult.FAIL;
+		}
+		if (!player.getAbilities().instabuild) {
+			stack.shrink(added);
+		}
+		player.sendOverlayMessage(core.statusMessage());
+		return InteractionResult.SUCCESS_SERVER;
+	}
+
+	@Override
+	protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+		if (level.isClientSide()) {
+			return InteractionResult.SUCCESS;
+		}
+		if (level.getBlockEntity(pos) instanceof WardCoreBlockEntity core) {
+			player.sendOverlayMessage(core.statusMessage());
+		}
+		return InteractionResult.SUCCESS_SERVER;
+	}
+}

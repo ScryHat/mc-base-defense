@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "powered=false": {
+      "model": "basedefense:block/ward_core"
+    },
+    "powered=true": {
+      "model": "basedefense:block/ward_core_powered"
+    }
+  }
+}
