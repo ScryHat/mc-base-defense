@@ -66,12 +66,17 @@ public final class WardCoreWaves {
 
 	/**
 	 * Base gear for a wave mob. Mobs that burn in daylight get a leather helmet so daytime waves still
-	 * arrive (a helmet the mob already spawned with is kept). It never drops, so waves can't be farmed for it.
+	 * arrive (a helmet the mob already spawned with is kept).
+	 *
+	 * <p>No gear a wave mob spawns with ever drops, ours or vanilla's, so waves can't be farmed for it.
+	 * Items it picks up later (e.g. a player's dropped sword) still drop as usual.
 	 */
 	private static void equip(Mob mob) {
 		if (mob.typeHolder().is(EntityTypeTags.BURN_IN_DAYLIGHT) && mob.getItemBySlot(EquipmentSlot.HEAD).isEmpty()) {
 			mob.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
-			mob.setDropChance(EquipmentSlot.HEAD, 0.0F);
+		}
+		for (EquipmentSlot slot : EquipmentSlot.values()) {
+			mob.setDropChance(slot, 0.0F);
 		}
 	}
 
