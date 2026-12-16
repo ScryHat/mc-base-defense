@@ -1,0 +1,10 @@
+{
+	"values": [
+		"#minecraft:wither_immune",
+		"minecraft:obsidian",
+		"minecraft:crying_obsidian",
+		"minecraft:respawn_anchor",
+		"minecraft:ender_chest",
+		"basedefense:ward_core"
+	]
+}

@@ -28,7 +28,9 @@ import net.minecraft.world.phys.BlockHitResult;
  * to add the whole stack. Right-click with an empty hand to see its status.
  *
  * <p>While powered it calls every hostile mob within {@link WardCoreBlockEntity#ATTRACT_RADIUS} blocks to it.
- * If one reaches the core and strikes it, the core shuts off and all of its fuel is lost.
+ * If one reaches the core and strikes it, the core shuts off and all of its fuel is lost. Mobs go for a
+ * nearby player they can see first, and dig through walls in their way to the core (see
+ * {@link com.scryhat.basedefense.entity.ai.WardCoreAttractGoal}).
  */
 public class WardCoreBlock extends BaseEntityBlock {
 	public static final BooleanProperty POWERED = BlockStateProperties.POWERED;
