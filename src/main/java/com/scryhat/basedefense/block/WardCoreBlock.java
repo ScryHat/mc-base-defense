@@ -31,6 +31,9 @@ import net.minecraft.world.phys.BlockHitResult;
  * If one reaches the core and strikes it, the core shuts off and all of its fuel is lost. Mobs go for a
  * nearby player they can see first, and dig through walls in their way to the core (see
  * {@link com.scryhat.basedefense.entity.ai.WardCoreAttractGoal}).
+ *
+ * <p>It also summons its own waves of mobs around it while powered (see {@link WardCoreWaves}); the wave
+ * count starts over once the core runs out of fuel or is struck.
  */
 public class WardCoreBlock extends BaseEntityBlock {
 	public static final BooleanProperty POWERED = BlockStateProperties.POWERED;

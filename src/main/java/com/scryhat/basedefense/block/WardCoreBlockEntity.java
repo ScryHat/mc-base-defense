@@ -37,6 +37,10 @@ public class WardCoreBlockEntity extends BlockEntity {
 	private int fuelTicks;
 	private boolean hasSky;
 	private int tickCounter;
+	/** Waves sent this run (0 before the first). */
+	private int wave;
+	/** Ticks until the next wave; -1 means the run has not started. */
+	private int waveCooldown = -1;
 
 	public WardCoreBlockEntity(BlockPos pos, BlockState state) {
 		super(ModBlockEntities.WARD_CORE, pos, state);
@@ -61,6 +65,34 @@ public class WardCoreBlockEntity extends BlockEntity {
 		if (powered && core.tickCounter % ATTRACT_INTERVAL == 0) {
 			attractMonsters(level, pos);
 		}
+
+		if (powered) {
+			core.tickWaves(level, pos);
+		} else if (core.fuelTicks <= 0) {
+			core.resetWaves();
+		}
+	}
+
+	/** Counts down to the next wave and spawns it. Paused (not reset) while the core has fuel but no sky. */
+	private void tickWaves(Level level, BlockPos pos) {
+		if (waveCooldown < 0) {
+			waveCooldown = WardCoreWaves.FIRST_WAVE_DELAY;
+		}
+		if (--waveCooldown <= 0 && level instanceof ServerLevel serverLevel) {
+			wave++;
+			WardCoreWaves.spawnWave(serverLevel, pos, wave);
+			waveCooldown = WardCoreWaves.WAVE_INTERVAL;
+		}
+		setChanged();
+	}
+
+	/** Out of fuel or struck: the next run starts over from wave 1. */
+	private void resetWaves() {
+		if (wave != 0 || waveCooldown != -1) {
+			wave = 0;
+			waveCooldown = -1;
+			setChanged();
+		}
 	}
 
 	/** Calls every hostile mob in range (except those in {@link ModTags#WARD_CORE_IGNORED}) toward the core. */
@@ -83,6 +115,7 @@ public class WardCoreBlockEntity extends BlockEntity {
 			return;
 		}
 		fuelTicks = 0;
+		resetWaves();
 		setChanged();
 		BlockState state = getBlockState();
 		if (state.getValue(WardCoreBlock.POWERED)) {
@@ -144,11 +177,15 @@ public class WardCoreBlockEntity extends BlockEntity {
 	protected void loadAdditional(ValueInput input) {
 		super.loadAdditional(input);
 		fuelTicks = Math.clamp(input.getIntOr("fuel_ticks", 0), 0, MAX_FUEL_TICKS);
+		wave = Math.max(0, input.getIntOr("wave", 0));
+		waveCooldown = Math.max(-1, input.getIntOr("wave_cooldown", -1));
 	}
 
 	@Override
 	protected void saveAdditional(ValueOutput output) {
 		super.saveAdditional(output);
 		output.putInt("fuel_ticks", fuelTicks);
+		output.putInt("wave", wave);
+		output.putInt("wave_cooldown", waveCooldown);
 	}
 }
