@@ -3,6 +3,7 @@ package com.scryhat.basedefense.registry;
 import com.scryhat.basedefense.BaseDefense;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.tags.TagKey;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 
@@ -14,6 +15,12 @@ public final class ModTags {
 	 * Defined in data/basedefense/tags/block/ward_core_mob_proof.json.
 	 */
 	public static final TagKey<Block> WARD_CORE_MOB_PROOF = TagKey.create(Registries.BLOCK, BaseDefense.id("ward_core_mob_proof"));
+
+	/**
+	 * Hostile mobs a Ward Core never calls (e.g. slimes). Add a mob here to stop it being lured.
+	 * Defined in data/basedefense/tags/entity_type/ward_core_ignored.json.
+	 */
+	public static final TagKey<EntityType<?>> WARD_CORE_IGNORED = TagKey.create(Registries.ENTITY_TYPE, BaseDefense.id("ward_core_ignored"));
 
 	private ModTags() {
 	}

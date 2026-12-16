@@ -2,6 +2,7 @@ package com.scryhat.basedefense.block;
 
 import com.scryhat.basedefense.entity.ai.WardCoreAttractGoal;
 import com.scryhat.basedefense.registry.ModBlockEntities;
+import com.scryhat.basedefense.registry.ModTags;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
@@ -62,11 +63,12 @@ public class WardCoreBlockEntity extends BlockEntity {
 		}
 	}
 
-	/** Calls every hostile mob in range toward the core; they will try to reach it and strike it. */
+	/** Calls every hostile mob in range (except those in {@link ModTags#WARD_CORE_IGNORED}) toward the core. */
 	private static void attractMonsters(Level level, BlockPos pos) {
 		AABB area = new AABB(pos).inflate(ATTRACT_RADIUS);
 		for (Mob mob : level.getEntitiesOfClass(Mob.class, area,
-				mob -> mob instanceof Enemy && mob.isAlive() && !mob.isNoAi())) {
+				mob -> mob instanceof Enemy && mob.isAlive() && !mob.isNoAi()
+						&& !mob.typeHolder().is(ModTags.WARD_CORE_IGNORED))) {
 			WardCoreAttractGoal.lure(mob, pos);
 		}
 	}
