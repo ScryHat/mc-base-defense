@@ -30,10 +30,21 @@
 	// Places tried for each mob before it is skipped (e.g. the ring is all water). Default 10.
 	"spawn_attempts": 10,
 
-	// Each wave mob is picked at random from this list. List a mob more than
-	// once to make it more likely. Must be mobs (not items, boats, etc).
-	// Default ["minecraft:zombie"].
+	// Which mobs waves send, and from which wave on. Each wave mob is picked at
+	// random from the entries whose from_wave that wave has reached; an entry
+	// with weight 6 comes up 6 times as often as one with weight 1.
+	//   type:      the mob's id. Must be a mob (not an item, boat, etc).
+	//   weight:    how likely it is, relative to the others. Default 1.
+	//   from_wave: the first wave it can appear in. Default 1.
+	// A plain id ("minecraft:zombie") also works: weight 1, from wave 1.
+	//
+	// With the defaults below, waves 1-2 are all zombies; by wave 12 a mob is a
+	// zombie 38% of the time, skeleton 23%, spider 19%, creeper 12%, enderman 8%.
 	"mobs": [
-		"minecraft:zombie"
+		{ "type": "minecraft:zombie",   "weight": 10, "from_wave": 1 },
+		{ "type": "minecraft:skeleton", "weight": 6,  "from_wave": 3 },
+		{ "type": "minecraft:spider",   "weight": 5,  "from_wave": 5 },
+		{ "type": "minecraft:creeper",  "weight": 3,  "from_wave": 8 },
+		{ "type": "minecraft:enderman", "weight": 2,  "from_wave": 12 }
 	]
 }

@@ -11,7 +11,6 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.EntityTypeTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
-import net.minecraft.util.Util;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -32,15 +31,31 @@ public final class WardCoreWaves {
 	private WardCoreWaves() {
 	}
 
-	/** What wave {@code wave} (counting from 1) sends: its size from the settings, each mob picked at random from their list. */
+	/**
+	 * What wave {@code wave} (counting from 1) sends: its size from the settings, each mob picked at random,
+	 * by weight, from the entries that wave has unlocked.
+	 */
 	public static List<EntityType<?>> mobsForWave(int wave, RandomSource random) {
 		WaveSettings settings = WaveSettings.get();
+		List<WaveSettings.MobEntry> pool = settings.mobsForWave(wave);
+		int totalWeight = pool.stream().mapToInt(WaveSettings.MobEntry::weight).sum();
 		int count = settings.waveSize(wave);
 		List<EntityType<?>> mobs = new ArrayList<>(count);
 		for (int i = 0; i < count; i++) {
-			mobs.add(Util.getRandom(settings.mobs(), random));
+			mobs.add(pick(pool, random.nextInt(totalWeight)));
 		}
 		return mobs;
+	}
+
+	/** The entry {@code roll} (0 to total weight - 1) lands on. */
+	private static EntityType<?> pick(List<WaveSettings.MobEntry> pool, int roll) {
+		for (WaveSettings.MobEntry entry : pool) {
+			roll -= entry.weight();
+			if (roll < 0) {
+				return entry.type();
+			}
+		}
+		return pool.getLast().type();
 	}
 
 	/** Spawns wave {@code wave} around the core at {@code corePos} and sends it at the core. Returns how many spawned. */

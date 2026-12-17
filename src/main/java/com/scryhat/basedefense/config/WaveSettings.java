@@ -32,10 +32,22 @@ public record WaveSettings(
 		double minSpawnDistance,
 		double maxSpawnDistance,
 		int spawnAttempts,
-		List<EntityType<?>> mobs) {
+		List<MobEntry> mobs) {
+
+	/**
+	 * One kind of wave mob: picked {@code weight} times as often as a weight-1 entry, from wave
+	 * {@code fromWave} on.
+	 */
+	public record MobEntry(EntityType<?> type, int weight, int fromWave) {
+	}
 
 	/** The built-in values; keep in step with the mod's own waves.json. */
-	public static final WaveSettings DEFAULTS = new WaveSettings(600, 1200, 5, 4.0, 24.0, 40.0, 10, List.of(EntityTypes.ZOMBIE));
+	public static final WaveSettings DEFAULTS = new WaveSettings(600, 1200, 5, 4.0, 24.0, 40.0, 10, List.of(
+			new MobEntry(EntityTypes.ZOMBIE, 10, 1),
+			new MobEntry(EntityTypes.SKELETON, 6, 3),
+			new MobEntry(EntityTypes.SPIDER, 5, 5),
+			new MobEntry(EntityTypes.CREEPER, 3, 8),
+			new MobEntry(EntityTypes.ENDERMAN, 2, 12)));
 
 	public static final Identifier FILE = BaseDefense.id("ward_core/waves.json");
 
@@ -48,6 +60,19 @@ public record WaveSettings(
 	/** How many mobs wave {@code wave} (counting from 1) sends: {@code base + round(growth * ln wave)}. */
 	public int waveSize(int wave) {
 		return baseWaveSize + (int) Math.round(waveGrowth * Math.log(Math.max(1, wave)));
+	}
+
+	/**
+	 * The mobs wave {@code wave} may pick from: every entry whose {@code from_wave} it has reached. If a wave
+	 * comes before every entry's {@code from_wave}, it uses the earliest entries, so a wave is never empty.
+	 */
+	public List<MobEntry> mobsForWave(int wave) {
+		List<MobEntry> eligible = mobs.stream().filter(entry -> entry.fromWave() <= wave).toList();
+		if (!eligible.isEmpty()) {
+			return eligible;
+		}
+		int earliest = mobs.stream().mapToInt(MobEntry::fromWave).min().orElse(1);
+		return mobs.stream().filter(entry -> entry.fromWave() == earliest).toList();
 	}
 
 	/** Reads the settings again whenever datapacks load. */
@@ -85,7 +110,7 @@ public record WaveSettings(
 			maxDistance = d.maxSpawnDistance;
 		}
 		int spawnAttempts = readInt(json, "spawn_attempts", d.spawnAttempts, 1);
-		List<EntityType<?>> mobs = readMobs(json, d.mobs);
+		List<MobEntry> mobs = readMobs(json, d.mobs);
 		return new WaveSettings(firstWaveDelay, waveInterval, baseWaveSize, waveGrowth, minDistance, maxDistance,
 				spawnAttempts, mobs);
 	}
@@ -122,24 +147,25 @@ public record WaveSettings(
 		return fallback;
 	}
 
-	private static List<EntityType<?>> readMobs(JsonObject json, List<EntityType<?>> fallback) {
+	/**
+	 * Reads the mob list. Each entry is an object ({@code type}, optional {@code weight} and
+	 * {@code from_wave}) or just an entity id, which means weight 1 from wave 1.
+	 */
+	private static List<MobEntry> readMobs(JsonObject json, List<MobEntry> fallback) {
 		JsonElement value = json.get("mobs");
 		if (value == null) {
 			return fallback;
 		}
 		if (!value.isJsonArray()) {
-			BaseDefense.LOGGER.warn("{}: mobs must be a list of entity ids; using defaults", FILE);
+			BaseDefense.LOGGER.warn("{}: mobs must be a list; using defaults", FILE);
 			return fallback;
 		}
 		JsonArray array = value.getAsJsonArray();
-		List<EntityType<?>> mobs = new ArrayList<>(array.size());
+		List<MobEntry> mobs = new ArrayList<>(array.size());
 		for (JsonElement element : array) {
-			Identifier id = element.isJsonPrimitive() ? Identifier.tryParse(element.getAsString()) : null;
-			Optional<EntityType<?>> type = id == null ? Optional.empty() : BuiltInRegistries.ENTITY_TYPE.getOptional(id);
-			if (type.isPresent()) {
-				mobs.add(type.get());
-			} else {
-				BaseDefense.LOGGER.warn("{}: unknown mob {} in mobs; skipped", FILE, element);
+			MobEntry entry = readMob(element);
+			if (entry != null) {
+				mobs.add(entry);
 			}
 		}
 		if (mobs.isEmpty()) {
@@ -147,5 +173,27 @@ public record WaveSettings(
 			return fallback;
 		}
 		return List.copyOf(mobs);
+	}
+
+	private static MobEntry readMob(JsonElement element) {
+		JsonElement typeElement = element;
+		int weight = 1;
+		int fromWave = 1;
+		if (element.isJsonObject()) {
+			JsonObject object = element.getAsJsonObject();
+			typeElement = object.get("type");
+			weight = readInt(object, "weight", 1, 1);
+			fromWave = readInt(object, "from_wave", 1, 1);
+		}
+		Optional<EntityType<?>> type = Optional.empty();
+		if (typeElement != null && typeElement.isJsonPrimitive()) {
+			Identifier id = Identifier.tryParse(typeElement.getAsString());
+			type = id == null ? Optional.empty() : BuiltInRegistries.ENTITY_TYPE.getOptional(id);
+		}
+		if (type.isEmpty()) {
+			BaseDefense.LOGGER.warn("{}: unknown mob {} in mobs; skipped", FILE, element);
+			return null;
+		}
+		return new MobEntry(type.get(), weight, fromWave);
 	}
 }
