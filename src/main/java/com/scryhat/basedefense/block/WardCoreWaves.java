@@ -27,10 +27,15 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * The values are placeholders for now: mob types, counts and timing are still to be designed.
  */
 public final class WardCoreWaves {
-	/** Ticks from the core powering up to its first wave (5 seconds while testing). */
-	public static final int FIRST_WAVE_DELAY = 100;
-	/** Ticks between the start of one wave and the next (15 seconds while testing). */
-	public static final int WAVE_INTERVAL = 300;
+	/** Ticks from the core powering up to its first wave (30 seconds). */
+	public static final int FIRST_WAVE_DELAY = 600;
+	/** Ticks between the start of one wave and the next (1 minute). */
+	public static final int WAVE_INTERVAL = 1200;
+
+	/** Mobs in the first wave. */
+	private static final int BASE_WAVE_SIZE = 5;
+	/** How steeply waves grow: wave N adds round(WAVE_GROWTH * ln N) mobs to the first wave's size. */
+	private static final double WAVE_GROWTH = 4.0;
 
 	/** Wave mobs appear this far (horizontally, in blocks) from the core. */
 	private static final double MIN_SPAWN_DISTANCE = 24.0;
@@ -41,9 +46,17 @@ public final class WardCoreWaves {
 	private WardCoreWaves() {
 	}
 
-	/** What wave {@code wave} (counting from 1) sends. Placeholder: zombies, one more each wave. */
+	/**
+	 * How many mobs wave {@code wave} (counting from 1) sends. Grows logarithmically, so it keeps
+	 * ramping but each step gets smaller: 5, 8, 9, 11, 11, ... 14 at wave 10, 17 at 20, 21 at 50.
+	 */
+	public static int waveSize(int wave) {
+		return BASE_WAVE_SIZE + (int) Math.round(WAVE_GROWTH * Math.log(Math.max(1, wave)));
+	}
+
+	/** What wave {@code wave} (counting from 1) sends. Placeholder: zombies only for now. */
 	public static List<EntityType<? extends Mob>> mobsForWave(int wave, RandomSource random) {
-		int count = 2 + wave;
+		int count = waveSize(wave);
 		List<EntityType<? extends Mob>> mobs = new ArrayList<>(count);
 		for (int i = 0; i < count; i++) {
 			mobs.add(EntityTypes.ZOMBIE);
