@@ -1,5 +1,6 @@
 package com.scryhat.basedefense.block;
 
+import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.entity.ai.WardCoreAttractGoal;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,9 +11,10 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.EntityTypeTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.util.Util;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.SpawnPlacements;
@@ -23,43 +25,20 @@ import net.minecraft.world.level.levelgen.Heightmap;
 /**
  * Wave schedule and spawning for a powered Ward Core.
  *
- * <p>Everything about what a wave holds and when it comes lives here so it can be tuned in one place.
- * The values are placeholders for now: mob types, counts and timing are still to be designed.
+ * <p>The numbers (timing, sizes, spawn ring, which mobs) come from {@link WaveSettings}, which a datapack
+ * can override; this class holds only the logic.
  */
 public final class WardCoreWaves {
-	/** Ticks from the core powering up to its first wave (30 seconds). */
-	public static final int FIRST_WAVE_DELAY = 600;
-	/** Ticks between the start of one wave and the next (1 minute). */
-	public static final int WAVE_INTERVAL = 1200;
-
-	/** Mobs in the first wave. */
-	private static final int BASE_WAVE_SIZE = 5;
-	/** How steeply waves grow: wave N adds round(WAVE_GROWTH * ln N) mobs to the first wave's size. */
-	private static final double WAVE_GROWTH = 4.0;
-
-	/** Wave mobs appear this far (horizontally, in blocks) from the core. */
-	private static final double MIN_SPAWN_DISTANCE = 24.0;
-	private static final double MAX_SPAWN_DISTANCE = 40.0;
-	/** Places tried for each mob before it is skipped. */
-	private static final int SPAWN_ATTEMPTS = 10;
-
 	private WardCoreWaves() {
 	}
 
-	/**
-	 * How many mobs wave {@code wave} (counting from 1) sends. Grows logarithmically, so it keeps
-	 * ramping but each step gets smaller: 5, 8, 9, 11, 11, ... 14 at wave 10, 17 at 20, 21 at 50.
-	 */
-	public static int waveSize(int wave) {
-		return BASE_WAVE_SIZE + (int) Math.round(WAVE_GROWTH * Math.log(Math.max(1, wave)));
-	}
-
-	/** What wave {@code wave} (counting from 1) sends. Placeholder: zombies only for now. */
-	public static List<EntityType<? extends Mob>> mobsForWave(int wave, RandomSource random) {
-		int count = waveSize(wave);
-		List<EntityType<? extends Mob>> mobs = new ArrayList<>(count);
+	/** What wave {@code wave} (counting from 1) sends: its size from the settings, each mob picked at random from their list. */
+	public static List<EntityType<?>> mobsForWave(int wave, RandomSource random) {
+		WaveSettings settings = WaveSettings.get();
+		int count = settings.waveSize(wave);
+		List<EntityType<?>> mobs = new ArrayList<>(count);
 		for (int i = 0; i < count; i++) {
-			mobs.add(EntityTypes.ZOMBIE);
+			mobs.add(Util.getRandom(settings.mobs(), random));
 		}
 		return mobs;
 	}
@@ -68,7 +47,7 @@ public final class WardCoreWaves {
 	public static int spawnWave(ServerLevel level, BlockPos corePos, int wave) {
 		RandomSource random = level.getRandom();
 		int spawned = 0;
-		for (EntityType<? extends Mob> type : mobsForWave(wave, random)) {
+		for (EntityType<?> type : mobsForWave(wave, random)) {
 			if (spawnOne(level, corePos, type, random)) {
 				spawned++;
 			}
@@ -93,10 +72,11 @@ public final class WardCoreWaves {
 		}
 	}
 
-	private static boolean spawnOne(ServerLevel level, BlockPos corePos, EntityType<? extends Mob> type, RandomSource random) {
-		for (int attempt = 0; attempt < SPAWN_ATTEMPTS; attempt++) {
+	private static boolean spawnOne(ServerLevel level, BlockPos corePos, EntityType<?> type, RandomSource random) {
+		WaveSettings settings = WaveSettings.get();
+		for (int attempt = 0; attempt < settings.spawnAttempts(); attempt++) {
 			double angle = random.nextDouble() * Math.PI * 2.0;
-			double distance = Mth.lerp(random.nextDouble(), MIN_SPAWN_DISTANCE, MAX_SPAWN_DISTANCE);
+			double distance = Mth.lerp(random.nextDouble(), settings.minSpawnDistance(), settings.maxSpawnDistance());
 			int x = corePos.getX() + Mth.floor(Math.cos(angle) * distance);
 			int z = corePos.getZ() + Mth.floor(Math.sin(angle) * distance);
 			BlockPos probe = new BlockPos(x, corePos.getY(), z);
@@ -107,8 +87,13 @@ public final class WardCoreWaves {
 			if (!SpawnPlacements.isSpawnPositionOk(type, level, pos)) {
 				continue;
 			}
-			Mob mob = type.spawn(level, pos, EntitySpawnReason.EVENT);
-			if (mob != null) {
+			Entity entity = type.spawn(level, pos, EntitySpawnReason.EVENT);
+			if (entity != null && !(entity instanceof Mob)) {
+				// Only mobs can be lured; the settings listed something else.
+				entity.discard();
+				return false;
+			}
+			if (entity instanceof Mob mob) {
 				mob.setPersistenceRequired();
 				equip(mob);
 				WardCoreAttractGoal.lure(mob, corePos);

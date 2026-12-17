@@ -1,5 +1,6 @@
 package com.scryhat.basedefense.block;
 
+import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.entity.ai.WardCoreAttractGoal;
 import com.scryhat.basedefense.registry.ModBlockEntities;
 import com.scryhat.basedefense.registry.ModTags;
@@ -76,12 +77,12 @@ public class WardCoreBlockEntity extends BlockEntity {
 	/** Counts down to the next wave and spawns it. Paused (not reset) while the core has fuel but no sky. */
 	private void tickWaves(Level level, BlockPos pos) {
 		if (waveCooldown < 0) {
-			waveCooldown = WardCoreWaves.FIRST_WAVE_DELAY;
+			waveCooldown = WaveSettings.get().firstWaveDelay();
 		}
 		if (--waveCooldown <= 0 && level instanceof ServerLevel serverLevel) {
 			wave++;
 			WardCoreWaves.spawnWave(serverLevel, pos, wave);
-			waveCooldown = WardCoreWaves.WAVE_INTERVAL;
+			waveCooldown = WaveSettings.get().waveInterval();
 		}
 		setChanged();
 	}

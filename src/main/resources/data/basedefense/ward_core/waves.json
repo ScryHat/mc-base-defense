@@ -1,0 +1,39 @@
+// Ward Core wave settings.
+//
+// To change them, put a copy of this file in your datapack at the same path
+// (data/basedefense/ward_core/waves.json) and edit the values. Any key you
+// leave out, or give a bad value, keeps the default shown here. Run /reload
+// to apply changes; a wave already counting down keeps its current timer.
+//
+// Times are in ticks: 20 ticks = 1 second, 1200 = 1 minute.
+{
+	// Ticks from the core powering up to its first wave. Default 600 (30 seconds).
+	"first_wave_delay": 600,
+
+	// Ticks between the start of one wave and the next. Default 1200 (1 minute).
+	"wave_interval": 1200,
+
+	// Mobs in the first wave. Default 5.
+	"base_wave_size": 5,
+
+	// How steeply waves grow. Wave N sends base_wave_size + round(wave_growth * ln N),
+	// so growth keeps going but slows down. With the defaults (5 and 4.0):
+	//   wave 1: 5, 2: 8, 3: 9, 4: 11, 5: 11, 10: 14, 20: 17, 50: 21, 100: 23
+	// 0 keeps every wave at base_wave_size. Default 4.0.
+	"wave_growth": 4.0,
+
+	// Wave mobs spawn in a ring around the core, this many blocks away
+	// (horizontally), on the surface. Defaults 24 and 40.
+	"min_spawn_distance": 24.0,
+	"max_spawn_distance": 40.0,
+
+	// Places tried for each mob before it is skipped (e.g. the ring is all water). Default 10.
+	"spawn_attempts": 10,
+
+	// Each wave mob is picked at random from this list. List a mob more than
+	// once to make it more likely. Must be mobs (not items, boats, etc).
+	// Default ["minecraft:zombie"].
+	"mobs": [
+		"minecraft:zombie"
+	]
+}

@@ -1,12 +1,15 @@
 package com.scryhat.basedefense;
 
+import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.registry.ModBlockEntities;
 import com.scryhat.basedefense.registry.ModBlocks;
 
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
+import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.level.block.Blocks;
 
@@ -29,6 +32,8 @@ public class BaseDefense implements ModInitializer {
 
 		ModBlocks.init();
 		ModBlockEntities.init();
+
+		ResourceLoader.get(PackType.SERVER_DATA).registerReloadListener(id("wave_settings"), WaveSettings.reloadListener());
 
 		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS)
 				.register(output -> output.insertAfter(Blocks.BEACON, ModBlocks.WARD_CORE));
