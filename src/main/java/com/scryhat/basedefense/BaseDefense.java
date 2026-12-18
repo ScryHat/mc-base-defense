@@ -1,8 +1,10 @@
 package com.scryhat.basedefense;
 
 import com.scryhat.basedefense.config.WaveSettings;
+import com.scryhat.basedefense.debug.TestForts;
 import com.scryhat.basedefense.debug.TestLayouts;
 import com.scryhat.basedefense.debug.WardCoreDebug;
+import com.scryhat.basedefense.registry.ModAttachments;
 import com.scryhat.basedefense.registry.ModBlockEntities;
 import com.scryhat.basedefense.registry.ModBlocks;
 
@@ -35,6 +37,7 @@ public class BaseDefense implements ModInitializer {
 
 		ModBlocks.init();
 		ModBlockEntities.init();
+		ModAttachments.init();
 
 		ResourceLoader.get(PackType.SERVER_DATA).registerReloadListener(id("wave_settings"), WaveSettings.reloadListener());
 
@@ -45,6 +48,7 @@ public class BaseDefense implements ModInitializer {
 				(dispatcher, registryAccess, environment) -> {
 					WardCoreDebug.registerCommand(dispatcher);
 					TestLayouts.registerCommand(dispatcher);
+					TestForts.registerCommand(dispatcher);
 				});
 
 		LOGGER.info("Base Defense loaded{}", WardCoreDebug.enabled() ? " (debug mode on)" : "");

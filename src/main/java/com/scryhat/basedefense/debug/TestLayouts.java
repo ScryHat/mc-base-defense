@@ -162,7 +162,7 @@ public final class TestLayouts {
 	private static int save(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
 		CommandSourceStack source = context.getSource();
 		String name = StringArgument.getString(context, "name");
-		Identifier id = templateId(name);
+		templateId(name); // Checks the name before anything else.
 		BlockPos a = BlockPosArgument.getLoadedBlockPos(context, "from");
 		BlockPos b = BlockPosArgument.getLoadedBlockPos(context, "to");
 		BlockPos origin = new BlockPos(Math.min(a.getX(), b.getX()), Math.min(a.getY(), b.getY()), Math.min(a.getZ(), b.getZ()));
@@ -171,7 +171,22 @@ public final class TestLayouts {
 		if (size.getX() > MAX_SIDE || size.getY() > MAX_SIDE || size.getZ() > MAX_SIDE) {
 			throw TOO_BIG.create();
 		}
+		if (!store(source, name, origin, size)) {
+			return 0;
+		}
 
+		String where = origin.toShortString() + " to " + new Layout(origin, size).max().toShortString();
+		source.sendSuccess(() -> Component.literal("Saved layout " + name + " (" + size.getX() + "x" + size.getY() + "x"
+				+ size.getZ() + ", " + where + ")"), true);
+		return 1;
+	}
+
+	/**
+	 * Saves the box at {@code origin} as layout {@code name}, replacing any layout of that name. Reports a
+	 * failure to {@code source} and returns false if it can't be written.
+	 */
+	static boolean store(CommandSourceStack source, String name, BlockPos origin, Vec3i size) throws CommandSyntaxException {
+		Identifier id = templateId(name);
 		ServerLevel level = source.getLevel();
 		StructureTemplateManager manager = level.getServer().getStructureTemplateManager();
 		StructureTemplate template = StructureTemplate.createFromWorld(level, origin, size, source.getTextName(), false,
@@ -179,16 +194,12 @@ public final class TestLayouts {
 		manager.store(id, template);
 		if (!manager.save(id)) {
 			source.sendFailure(Component.literal("Could not write layout " + name + " to disk"));
-			return 0;
+			return false;
 		}
 		Data data = data(source);
 		data.layouts.put(name, new Layout(origin, size));
 		data.setDirty();
-
-		String where = origin.toShortString() + " to " + new Layout(origin, size).max().toShortString();
-		source.sendSuccess(() -> Component.literal("Saved layout " + name + " (" + size.getX() + "x" + size.getY() + "x"
-				+ size.getZ() + ", " + where + ")"), true);
-		return 1;
+		return true;
 	}
 
 	private static int load(CommandContext<CommandSourceStack> context, @Nullable BlockPos at) throws CommandSyntaxException {

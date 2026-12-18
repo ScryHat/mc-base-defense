@@ -46,5 +46,15 @@ Save a build (e.g. a base around a Ward Core) and put it back after mobs have be
 - `/basedefense layout swap <name> <a> <b>`: swaps two kinds of block in the layout's box.
 - `/basedefense layout list`
 
+### Test forts
+Ready-made forts, each testing one thing, built round an unfueled Ward Core (add fuel to start waves). Cheats needed.
+- `/basedefense fort <name> [<pos>]`: builds the fort centred on `pos` (default: where you stand) and saves it as
+  layout `<name>`, so `/basedefense layout load <name>` resets it. Replaces any layout of that name.
+- `/basedefense fort list`: what each one tests.
+
+`open`, `wall`, `obsidian_wall`, `overhang`, `moat`, `lava_moat`, `ravine`, `pillar`, `pit`, `gauntlet`.
+Each takes a 25x25 area, 12 blocks down and 12 up from ground level (stone below, air above), inside the wave
+spawn ring. Best in a flat world.
+
 Layouts are kept per world: the blocks as a structure template in the world's `generated/basedefense/structure/layout/`
 folder (also usable with `/place template basedefense:layout/<name>`), and where each came from in its saved data.

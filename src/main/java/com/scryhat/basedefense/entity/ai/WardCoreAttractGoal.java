@@ -3,10 +3,12 @@ package com.scryhat.basedefense.entity.ai;
 import com.scryhat.basedefense.BaseDefense;
 import com.scryhat.basedefense.block.WardCoreBlockEntity;
 import com.scryhat.basedefense.debug.WardCoreDebug;
+import com.scryhat.basedefense.entity.BuilderSupply;
 import com.scryhat.basedefense.mixin.AbstractSkeletonInvoker;
 import com.scryhat.basedefense.mixin.CreeperAccessor;
 import com.scryhat.basedefense.mixin.MobAccessor;
 import com.scryhat.basedefense.registry.ModTags;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -33,11 +35,14 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enderman;
+import net.minecraft.world.entity.monster.illager.Pillager;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
+import net.minecraft.world.entity.monster.spider.Spider;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
@@ -45,6 +50,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.entity.ai.util.LandRandomPos;
@@ -62,6 +68,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -82,7 +89,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Some mobs handle the blocks in their way differently (see {@link Role}): creepers blow up instead of
  * digging, at any wall whatever it is made of (and at the core instead of striking it), endermen lift blocks out of the way (even mob-proof
- * ones) and set them down nearby, and skeletons hunt players from twice as far but dig at half speed.
+ * ones) and set them down nearby, and skeletons hunt players from twice as far but dig at half speed. Pillagers
+ * build instead of digging, while their supply lasts: they put up ladders to climb a wall in their way, lay planks
+ * to bridge a gap (water, lava, a drop) toward the core, and hang ladders to climb down a drop too deep to jump.
  *
  * <p>Once a mob starts digging it keeps going: each block in its way comes straight after the last, the
  * mob stepping forward as the way opens, until nothing is left in its way or it finds a full path to the
@@ -192,18 +201,25 @@ public class WardCoreAttractGoal extends Goal {
 
 	/** How a mob gets past blocks in its way. */
 	private enum Role {
-		/** Digs through them. */
+		/** Zombies and any mob without a role of its own: digs through them. */
 		DIGGER,
 		/** Skeletons: digs at half speed, but hunts players from farther away. */
 		ARCHER,
 		/** Creepers: blows up instead of digging, at any wall, even one the blast can't break. */
-		BOMBER,
+		SAPPER,
 		/** Endermen: lifts blocks out of the way, even mob-proof ones, and sets them down nearby. */
-		MOVER;
+		MOVER,
+		/** Spiders: climb walls by themselves (vanilla); otherwise dig like a digger. */
+		CLIMBER,
+		/**
+		 * Pillagers: put up ladders to climb walls and lay planks to bridge gaps, from the supply they carry
+		 * ({@link BuilderSupply}). They dig only where they can't build, or once they run out.
+		 */
+		BUILDER;
 
 		static Role of(Mob mob) {
 			if (mob instanceof Creeper) {
-				return BOMBER;
+				return SAPPER;
 			}
 			if (mob instanceof Enderman) {
 				return MOVER;
@@ -211,8 +227,32 @@ public class WardCoreAttractGoal extends Goal {
 			if (mob instanceof AbstractSkeleton && !(mob instanceof WitherSkeleton)) {
 				return ARCHER;
 			}
+			if (mob instanceof Spider) {
+				return CLIMBER;
+			}
+			if (mob instanceof Pillager) {
+				return BUILDER;
+			}
 			return DIGGER;
 		}
+	}
+
+	/** Builders: ticks to put each block up. */
+	private static final int PLACE_TICKS = 10;
+	/** Builders: highest wall they ladder up, and deepest drop they ladder down, in one go. */
+	private static final int MAX_CLIMB = 32;
+	/** Builders: time allowed per block climbed, on top of placing each block, before giving a build up. */
+	private static final int CLIMB_TICKS_PER_BLOCK = 10;
+	private static final int BUILD_TIMEOUT = 60;
+
+	/** What a builder is putting up. */
+	private enum BuildKind {
+		/** A plank in the gap ahead, to step onto. */
+		BRIDGE,
+		/** Ladders up the wall ahead, from the mob's feet to the top; it climbs as they go up. */
+		LADDER_UP,
+		/** Ladders down the far side of the drop ahead, hung from its edge; it climbs down once they're up. */
+		LADDER_DOWN
 	}
 
 	private final Mob mob;
@@ -258,6 +298,16 @@ public class WardCoreAttractGoal extends Goal {
 	private boolean seesCore;
 	private boolean shooting;
 	private int shotCooldown;
+	/** Builders: what it is putting up (null: nothing), the blocks still to place in order, and with what. */
+	private @Nullable BuildKind building;
+	private final ArrayDeque<BlockPos> toPlace = new ArrayDeque<>();
+	private BlockState placeState = Blocks.AIR.defaultBlockState();
+	private Item placeItem = Items.AIR;
+	/** Builders: where the mob stood when it started building, and where it will stand once it's done. */
+	private BlockPos buildFrom = BlockPos.ZERO;
+	private BlockPos buildGoal = BlockPos.ZERO;
+	private int placeCooldown;
+	private int buildTicks;
 	/** Where the mob has recently taken a ramp from, and when (game time). */
 	private final Map<BlockPos, Long> rampsTaken = new HashMap<>();
 	/**
@@ -371,6 +421,7 @@ public class WardCoreAttractGoal extends Goal {
 		siegeTarget = null;
 		windup = 0;
 		cancelBreaking();
+		cancelBuilding();
 		endDigging();
 		if (liftedFrom != null) {
 			setDownCarriedBlock();
@@ -412,6 +463,7 @@ public class WardCoreAttractGoal extends Goal {
 
 		if (inReach()) {
 			cancelBreaking();
+			cancelBuilding();
 			endDigging();
 			mob.getLookControl().setLookAt(x, y, z);
 			mob.getNavigation().stop();
@@ -457,6 +509,10 @@ public class WardCoreAttractGoal extends Goal {
 			tickBreaking();
 			return;
 		}
+		if (building != null) {
+			tickBuilding();
+			return;
+		}
 		if (advanceTicks > 0) {
 			tickAdvance();
 			return;
@@ -482,8 +538,23 @@ public class WardCoreAttractGoal extends Goal {
 
 		if (isStuck()) {
 			boolean onFullPath = isFollowingFullPath();
-			BlockPos obstacle = findObstacle();
-			Direction step = obstacle == null ? findRampStep() : null;
+			BlockPos obstacle = null;
+			Direction step;
+			if (role == Role.BUILDER) {
+				// Builders take a free step first, then build, and dig only where they can't build.
+				step = findRampStep();
+				if (step == null && startBuilding()) {
+					digging = true;
+					dugFromFullPath = onFullPath;
+					return;
+				}
+				if (step == null) {
+					obstacle = findObstacle();
+				}
+			} else {
+				obstacle = findObstacle();
+				step = obstacle == null ? findRampStep() : null;
+			}
 			if (step != null) {
 				// Nothing to dig, but a step up or a drop down toward the core the mob isn't taking (its path
 				// doesn't lead there): it takes it, and carries on up or down the ramp from there.
@@ -565,6 +636,8 @@ public class WardCoreAttractGoal extends Goal {
 				why = block + " in the way, can't be lifted";
 			} else if (role != Role.MOVER && state.is(ModTags.WARD_CORE_MOB_PROOF)) {
 				why = block + " in the way, mob-proof";
+			} else if (state.is(BlockTags.CLIMBABLE)) {
+				why = block + " in the way, climbable (never dug)";
 			} else {
 				why = block + " in the way, breakable but kept as a step to climb (core is " + dy + " up)";
 			}
@@ -968,7 +1041,11 @@ public class WardCoreAttractGoal extends Goal {
 		if (state.isAir() || state.getCollisionShape(level, pos).isEmpty()) {
 			return false;
 		}
-		if (role == Role.BOMBER) {
+		if (state.is(BlockTags.CLIMBABLE)) {
+			// Ladders and the like: a way up (often a builder's), not a wall.
+			return false;
+		}
+		if (role == Role.SAPPER) {
 			// Creepers can't tell what a wall is made of: they blow up at any of it, even if the blast won't
 			// break it.
 			return true;
@@ -1125,6 +1202,24 @@ public class WardCoreAttractGoal extends Goal {
 			return;
 		}
 		advanceTicks = 0;
+		continueOn();
+	}
+
+	/**
+	 * Picks the mob's next move after a step or a build: the next block in its way, a step up or down, or
+	 * (builders) something to build. With none, it goes back to walking.
+	 */
+	private void continueOn() {
+		if (role == Role.BUILDER) {
+			Direction step = findRampStep();
+			if (step != null) {
+				takeStep(step);
+				return;
+			}
+			if (startBuilding()) {
+				return;
+			}
+		}
 		BlockPos next = findObstacle();
 		if (next != null) {
 			startBreaking(next);
@@ -1232,7 +1327,23 @@ public class WardCoreAttractGoal extends Goal {
 		}
 		repathCooldown = adjustedTickDelay(REPATH_INTERVAL);
 		Path path = mob.getNavigation().createPath(corePos.getX() + 0.5, corePos.getY(), corePos.getZ() + 0.5, 1);
-		return path != null && path.canReach();
+		return path != null && path.canReach() && endsInReach(path);
+	}
+
+	/**
+	 * Whether a mob at the end of {@code path} could strike the core ({@link #inReach}, near enough). The
+	 * pathfinder counts a path ending a block or two off the core as reaching it, e.g. on top of a box built
+	 * round the core: a mob that stopped digging for that path would only get stuck there and dig again.
+	 */
+	private boolean endsInReach(Path path) {
+		Node end = path.getEndNode();
+		if (end == null) {
+			return false;
+		}
+		double width = mob.getBbWidth() / 2.0;
+		Vec3 feet = Vec3.atBottomCenterOf(end.asBlockPos());
+		AABB box = new AABB(feet.x - width, feet.y, feet.z - width, feet.x + width, feet.y + mob.getBbHeight(), feet.z + width);
+		return box.inflate(1.0, 0.5, 1.0).intersects(new AABB(corePos));
 	}
 
 	/** Stops tunnelling and goes back to walking, pathing again right away. */
@@ -1266,6 +1377,290 @@ public class WardCoreAttractGoal extends Goal {
 			breakPos = null;
 		}
 		breakTicks = 0;
+	}
+
+	// --- Pillagers building --------------------------------------------------------------------------
+
+	/**
+	 * Builders: starts on something to put up toward the core from where the mob stands: ladders up a wall in
+	 * its way, or a plank across (or ladders down) a gap ahead. Open ground toward the core either way comes
+	 * first: the mob steps onto it instead of building. False if there is nothing to build here, it can't be
+	 * built, or the mob hasn't enough left to build it.
+	 */
+	private boolean startBuilding() {
+		if (!canGrief() || !mob.onGround()) {
+			return false;
+		}
+		BuilderSupply supply = BuilderSupply.of(mob);
+		if (supply.planks() == 0 && supply.ladders() == 0) {
+			return false;
+		}
+		BlockPos feet = mob.blockPosition();
+		if (feet.getX() == corePos.getX() && feet.getZ() == corePos.getZ()) {
+			// Right above or below the core: nothing to build toward.
+			return false;
+		}
+		List<Direction> dirs = directionsToCore(feet);
+		if (!rampsTaken.containsKey(feet)) {
+			for (Direction dir : dirs) {
+				BlockPos front = feet.relative(dir);
+				if (isClear(front, mobHeight()) && isSolid(front.below())) {
+					// Open ground one way toward the core: walk on rather than build along the edge of a gap
+					// (or step off the ladder it just climbed onto the wall top).
+					takeStep(dir);
+					return true;
+				}
+			}
+		}
+		for (Direction dir : dirs) {
+			if (planLadderUp(feet, dir, supply)) {
+				buildFrom = feet;
+				placeCooldown = PLACE_TICKS;
+				mob.getNavigation().stop();
+				BuilderSupply.show(mob, placeItem);
+				return true;
+			}
+		}
+		for (Direction dir : dirs) {
+			if (planGapCrossing(feet, dir, supply)) {
+				buildFrom = feet;
+				placeCooldown = PLACE_TICKS;
+				mob.getNavigation().stop();
+				BuilderSupply.show(mob, placeItem);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A wall in the way {@code dir}: plans ladders up it, in the mob's own column against the wall, as high as
+	 * the lowest spot on the wall the mob can stand on. False if there is no wall, or the ladder can't go up
+	 * all the way (something overhead, a gap in the wall's face, too tall, too few ladders).
+	 */
+	private boolean planLadderUp(BlockPos feet, Direction dir, BuilderSupply supply) {
+		BlockPos front = feet.relative(dir);
+		int height = mobHeight();
+		if (isClear(front, height)) {
+			return false;
+		}
+		int top = -1;
+		for (int h = 1; h <= MAX_CLIMB && top < 0; h++) {
+			BlockPos overhead = feet.above(h + height - 1);
+			if (isSolid(overhead) || isHazard(overhead)) {
+				return false;
+			}
+			if (isSolid(front.above(h - 1)) && isClear(front.above(h), height)) {
+				top = h;
+			}
+		}
+		if (top < 0) {
+			return false;
+		}
+		BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, dir.getOpposite());
+		List<BlockPos> ladders = new ArrayList<>();
+		for (int k = 0; k < top; k++) {
+			BlockPos pos = feet.above(k);
+			if (mob.level().getBlockState(pos).equals(ladder)) {
+				continue;
+			}
+			if (!canPlace(pos, ladder)) {
+				return false;
+			}
+			ladders.add(pos.immutable());
+		}
+		if (ladders.size() > supply.ladders()) {
+			return false;
+		}
+		startBuild(BuildKind.LADDER_UP, ladders, ladder, Items.LADDER, front.above(top),
+				ladders.size() * PLACE_TICKS + top * CLIMB_TICKS_PER_BLOCK);
+		WardCoreDebug.log("{} putting up {} ladders to climb {} blocks toward Ward Core {}", WardCoreDebug.describe(mob),
+				ladders.size(), top, WardCoreDebug.describe(corePos));
+		return true;
+	}
+
+	/**
+	 * A gap ahead {@code dir} (no floor in front of the mob): with the core lower and solid ground too far
+	 * down to jump to, plans ladders down the gap's near side; otherwise a plank to bridge it. False if there
+	 * is no gap, or it can't (or hasn't the blocks to) build either.
+	 */
+	private boolean planGapCrossing(BlockPos feet, Direction dir, BuilderSupply supply) {
+		BlockPos front = feet.relative(dir);
+		if (!isClear(front, mobHeight()) || isSolid(front.below())) {
+			return false;
+		}
+		Level level = mob.level();
+		int depth = 0;
+		for (int d = 1; d <= MAX_CLIMB + 1; d++) {
+			BlockPos pos = front.below(d);
+			if (isHazard(pos) || !level.getFluidState(pos).isEmpty()) {
+				// Lava, fire, water: nothing to climb down to.
+				break;
+			}
+			if (isSolid(pos)) {
+				depth = d;
+				break;
+			}
+		}
+		if (dyToCore(feet) < 0 && depth > 0) {
+			if (depth - 1 <= MAX_RAMP_DROP) {
+				// A drop the mob can take: no need to build.
+				return false;
+			}
+			if (planLadderDown(feet, dir, depth, supply)) {
+				return true;
+			}
+		}
+		BlockState plank = Blocks.OAK_PLANKS.defaultBlockState();
+		BlockPos pos = front.below();
+		if (supply.planks() == 0 || !canPlace(pos, plank)) {
+			return false;
+		}
+		startBuild(BuildKind.BRIDGE, List.of(pos.immutable()), plank, Items.OAK_PLANKS, front, PLACE_TICKS);
+		return true;
+	}
+
+	/** Ladders down the near side of a drop {@code depth} blocks to the floor ahead {@code dir}, top first. */
+	private boolean planLadderDown(BlockPos feet, Direction dir, int depth, BuilderSupply supply) {
+		BlockPos front = feet.relative(dir);
+		BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, dir);
+		List<BlockPos> ladders = new ArrayList<>();
+		for (int k = 1; k < depth; k++) {
+			BlockPos pos = front.below(k);
+			if (mob.level().getBlockState(pos).equals(ladder)) {
+				continue;
+			}
+			if (!canPlace(pos, ladder)) {
+				return false;
+			}
+			ladders.add(pos.immutable());
+		}
+		if (ladders.size() > supply.ladders()) {
+			return false;
+		}
+		startBuild(BuildKind.LADDER_DOWN, ladders, ladder, Items.LADDER, front.below(depth - 1),
+				ladders.size() * PLACE_TICKS + depth * CLIMB_TICKS_PER_BLOCK);
+		WardCoreDebug.log("{} hanging {} ladders to climb down {} blocks toward Ward Core {}", WardCoreDebug.describe(mob),
+				ladders.size(), depth - 1, WardCoreDebug.describe(corePos));
+		return true;
+	}
+
+	private void startBuild(BuildKind kind, List<BlockPos> blocks, BlockState state, Item item, BlockPos goal,
+			int ticks) {
+		building = kind;
+		toPlace.clear();
+		toPlace.addAll(blocks);
+		placeState = state;
+		placeItem = item;
+		buildGoal = goal.immutable();
+		buildTicks = BUILD_TIMEOUT + ticks;
+	}
+
+	/**
+	 * Puts the next block up once it is in reach (ladders hung down a drop are always in reach: they're let
+	 * down from the top), and moves the mob along: up the ladder as it goes up, onto the plank, or down the
+	 * ladder once it's all hung. Done once the mob stands where the build was taking it.
+	 */
+	private void tickBuilding() {
+		BuildKind kind = Objects.requireNonNull(building);
+		if (!canGrief() || --buildTicks <= 0) {
+			WardCoreDebug.log("{} gave up building toward Ward Core {}", WardCoreDebug.describe(mob),
+					WardCoreDebug.describe(corePos));
+			cancelBuilding();
+			endDigging();
+			return;
+		}
+		Level level = mob.level();
+		mob.getNavigation().stop();
+		BlockPos next = toPlace.peekFirst();
+		if (next != null) {
+			mob.getLookControl().setLookAt(next.getX() + 0.5, next.getY() + 0.5, next.getZ() + 0.5);
+			boolean inReach = kind == BuildKind.LADDER_DOWN
+					|| mob.getBoundingBox().distanceToSqr(Vec3.atCenterOf(next)) <= BREAK_REACH_SQR;
+			if (--placeCooldown <= 0 && inReach) {
+				if (!level.getBlockState(next).equals(placeState)) {
+					if (BuilderSupply.count(mob, placeItem) <= 0 || !canPlace(next, placeState)) {
+						// Ran out, or something got in the way since it was planned.
+						cancelBuilding();
+						endDigging();
+						return;
+					}
+					place(next);
+				}
+				toPlace.removeFirst();
+				placeCooldown = PLACE_TICKS;
+			}
+		}
+
+		if (kind == BuildKind.LADDER_UP) {
+			// Pushing into the wall on a ladder climbs it, as high as the ladder goes so far.
+			moveToward(buildGoal);
+		} else if (toPlace.isEmpty()) {
+			boolean onTheWayDown = kind == BuildKind.LADDER_DOWN && mob.getY() < buildFrom.getY() - 0.5;
+			if (onTheWayDown) {
+				// On the ladder: let it slide down. Pushing at the wall would climb it back up.
+				mob.getMoveControl().setWait();
+			} else {
+				moveToward(buildGoal);
+			}
+		}
+
+		if (toPlace.isEmpty() && mob.onGround() && arrived(kind)) {
+			cancelBuilding();
+			continueOn();
+		}
+	}
+
+	private boolean arrived(BuildKind kind) {
+		BlockPos at = mob.blockPosition();
+		return switch (kind) {
+			case BRIDGE -> at.equals(buildGoal);
+			// Stepped off the ladder onto the wall top, not just standing at the top of the ladder.
+			case LADDER_UP -> at.getY() >= buildGoal.getY() && at.getX() == buildGoal.getX() && at.getZ() == buildGoal.getZ();
+			case LADDER_DOWN -> at.getY() <= buildGoal.getY();
+		};
+	}
+
+	private void moveToward(BlockPos pos) {
+		mob.getMoveControl().setWantedPosition(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, SPEED);
+	}
+
+	/** Room for the mob to stand at {@code pos}: nothing solid or hazardous there, or above it up to its height. */
+	private boolean isClear(BlockPos pos, int height) {
+		for (int i = 0; i < height; i++) {
+			if (isSolid(pos.above(i)) || isHazard(pos.above(i))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Whether a builder can put {@code state} at {@code pos}: a free (or fluid) spot it can stand in, nobody in the way. */
+	private boolean canPlace(BlockPos pos, BlockState state) {
+		Level level = mob.level();
+		return !pos.equals(corePos)
+				&& level.getBlockState(pos).canBeReplaced()
+				&& state.canSurvive(level, pos)
+				// A ladder is thin enough not to bump the climber out of the way.
+				&& (state.is(Blocks.LADDER) || level.isUnobstructed(state, pos, CollisionContext.empty()));
+	}
+
+	private void place(BlockPos pos) {
+		Level level = mob.level();
+		level.setBlockAndUpdate(pos, placeState);
+		level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(mob, placeState));
+		BlockSoundSet sounds = placeState.getSounds(level);
+		sounds.placeSound().ifPresent(sound -> level.playSound(null, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
+				sound, SoundSource.HOSTILE, (sounds.volume() + 1.0F) / 2.0F, sounds.pitch() * 0.8F));
+		mob.swingForAttack(InteractionHand.OFF_HAND);
+		BuilderSupply.use(mob, placeItem);
+		WardCoreDebug.log("{} placed {} ({} left)", WardCoreDebug.describe(mob), WardCoreDebug.describe(placeState, pos),
+				BuilderSupply.count(mob, placeItem));
+	}
+
+	private void cancelBuilding() {
+		building = null;
+		toPlace.clear();
 	}
 
 	// --- Endermen moving blocks ----------------------------------------------------------------------

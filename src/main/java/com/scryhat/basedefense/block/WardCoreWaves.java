@@ -2,6 +2,7 @@ package com.scryhat.basedefense.block;
 
 import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.debug.WardCoreDebug;
+import com.scryhat.basedefense.entity.BuilderSupply;
 import com.scryhat.basedefense.entity.ai.WardCoreAttractGoal;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +22,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.SpawnPlacements;
+import net.minecraft.world.entity.monster.illager.Pillager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -89,12 +91,17 @@ public final class WardCoreWaves {
 	 * Base gear for a wave mob. Mobs that burn in daylight get a leather helmet so daytime waves still
 	 * arrive (a helmet the mob already spawned with is kept).
 	 *
+	 * <p>Pillagers come as builders, carrying planks and ladders ({@link BuilderSupply}).
+	 *
 	 * <p>No gear a wave mob spawns with ever drops, ours or vanilla's, so waves can't be farmed for it.
 	 * Items it picks up later (e.g. a player's dropped sword) still drop as usual.
 	 */
 	private static void equip(Mob mob) {
 		if (mob.typeHolder().is(EntityTypeTags.BURN_IN_DAYLIGHT) && mob.getItemBySlot(EquipmentSlot.HEAD).isEmpty()) {
 			mob.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+		}
+		if (mob instanceof Pillager) {
+			BuilderSupply.equip(mob);
 		}
 		for (EquipmentSlot slot : EquipmentSlot.values()) {
 			mob.setDropChance(slot, 0.0F);
