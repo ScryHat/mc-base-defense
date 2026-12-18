@@ -64,7 +64,7 @@ import org.jspecify.annotations.Nullable;
  * follow range is approached in short legs, without digging, until it is close enough to path to.
  *
  * <p>Some mobs handle the blocks in their way differently (see {@link Role}): creepers blow up instead of
- * digging (and at the core instead of striking it), endermen lift blocks out of the way (even mob-proof
+ * digging, at any wall whatever it is made of (and at the core instead of striking it), endermen lift blocks out of the way (even mob-proof
  * ones) and set them down nearby, and skeletons hunt players from twice as far but dig at half speed.
  *
  * <p>Once a mob starts digging it keeps going: each block in its way comes straight after the last, the
@@ -147,7 +147,7 @@ public class WardCoreAttractGoal extends Goal {
 		DIGGER,
 		/** Skeletons: digs at half speed, but hunts players from farther away. */
 		ARCHER,
-		/** Creepers: blows up instead of digging. */
+		/** Creepers: blows up instead of digging, at any wall, even one the blast can't break. */
 		BOMBER,
 		/** Endermen: lifts blocks out of the way, even mob-proof ones, and sets them down nearby. */
 		MOVER;
@@ -777,9 +777,15 @@ public class WardCoreAttractGoal extends Goal {
 		}
 		Level level = mob.level();
 		BlockState state = level.getBlockState(pos);
-		if (state.isAir()
-				|| state.getCollisionShape(level, pos).isEmpty()
-				|| state.getDestroySpeed(level, pos) < 0.0F) {
+		if (state.isAir() || state.getCollisionShape(level, pos).isEmpty()) {
+			return false;
+		}
+		if (role == Role.BOMBER) {
+			// Creepers can't tell what a wall is made of: they blow up at any of it, even if the blast won't
+			// break it.
+			return true;
+		}
+		if (state.getDestroySpeed(level, pos) < 0.0F) {
 			return false;
 		}
 		if (role == Role.MOVER) {
