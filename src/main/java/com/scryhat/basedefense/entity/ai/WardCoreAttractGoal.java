@@ -56,8 +56,8 @@ import net.minecraft.world.phys.Vec3;
  * follow range is approached in short legs, without digging, until it is close enough to path to.
  *
  * <p>Some mobs handle the blocks in their way differently (see {@link Role}): creepers blow up instead of
- * digging, endermen lift blocks out of the way (even mob-proof ones) and set them down nearby, and
- * skeletons hunt players from twice as far but dig at half speed.
+ * digging (and at the core instead of striking it), endermen lift blocks out of the way (even mob-proof
+ * ones) and set them down nearby, and skeletons hunt players from twice as far but dig at half speed.
  */
 public class WardCoreAttractGoal extends Goal {
 	/** A lure lasts this long without being refreshed by the core. */
@@ -261,8 +261,12 @@ public class WardCoreAttractGoal extends Goal {
 			return;
 		}
 		if (mob instanceof Creeper creeper && creeper.isIgnited()) {
-			// Lit to blast through a wall: hold still until it goes off.
+			// Lit: hold still until it goes off. A blast in reach of the core knocks the core out. Full
+			// swelling comes two ticks before the explosion, the last moment this goal is sure to run.
 			mob.getNavigation().stop();
+			if (inReach() && creeper.getSwelling(1.0F) >= 1.0F) {
+				core.onStruck();
+			}
 			return;
 		}
 		if (liftedFrom != null && --carryTicks <= 0) {
@@ -276,6 +280,11 @@ public class WardCoreAttractGoal extends Goal {
 			cancelBreaking();
 			mob.getLookControl().setLookAt(x, y, z);
 			mob.getNavigation().stop();
+			if (mob instanceof Creeper creeper) {
+				// No arms to hit with: it lights its fuse, and the blast knocks the core out (above).
+				creeper.ignite();
+				return;
+			}
 			if (++windup >= ATTACK_WINDUP) {
 				mob.swingForAttack(InteractionHand.MAIN_HAND);
 				core.onStruck();
