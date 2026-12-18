@@ -17,9 +17,9 @@ public final class ModBlocks {
 	public static final Block WARD_CORE = register("ward_core", WardCoreBlock::new,
 			BlockBehaviour.Properties.of()
 					.mapColor(MapColor.COLOR_CYAN)
-					// Mines like stone, but no explosion breaks it (bedrock's blast resistance), so creepers
-					// that blow up at the core only knock it out.
-					.strength(3.0F, 3600000.0F)
+					// Mines like stone, but resists explosions like obsidian, so creepers that blow up at the
+					// core only knock it out.
+					.strength(3.0F, 1200.0F)
 					.lightLevel(state -> state.getValue(WardCoreBlock.POWERED) ? 12 : 0));
 
 	private ModBlocks() {
