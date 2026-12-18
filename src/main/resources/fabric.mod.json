@@ -20,6 +20,9 @@
 		],
 		"client": [
 			"com.scryhat.basedefense.client.BaseDefenseClient"
+		],
+		"fabric-gametest": [
+			"com.scryhat.basedefense.gametest.WardCoreGameTests"
 		]
 	},
 	"mixins": [

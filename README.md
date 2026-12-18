@@ -16,11 +16,28 @@ A Fabric mod for Minecraft 26.4.
 Versions (Minecraft, Fabric Loader, Fabric API, Loom) live in `gradle.properties`.
 Scaffolded from the official [Fabric example mod](https://github.com/FabricMC/fabric-example-mod).
 
+## The Ward Core
+Crafted from amethyst shards, emeralds, gold ingots and an ominous bottle:
+```
+A E A    A = amethyst shard, E = emerald
+G O G    G = gold ingot, O = ominous bottle
+A E A
+```
+Place it under open sky and right-click it with fuel (sneak to add the whole stack). Fuel is counted in
+waves: redstone 1, amethyst shard 2, emerald 5, ominous bottle 10 (a run fueled with an ominous bottle
+starts at wave 5). It holds up to 50. Waves come on a timer, each using up one wave of fuel; once the fuel
+is gone the last wave still has its full time, and then the run is over.
+
+Each wave the core holds out through banks rewards, better as the run goes on, with milestones at waves
+5, 10, 15, 20 and so on. Players nearby see the bank on the sidebar. It is paid out on top of the core when
+the run ends, or early if you sneak-right-click the core with an empty hand (fuel left over stays; do it
+again to start a new run). **If a mob strikes the core, the bank and the fuel are both lost.**
+
 ## Configuring waves
-Ward Core wave timing, size, spawn ring and mob list live in
+Ward Core wave timing, size, spawn ring, mob list, fuel and rewards live in
 `src/main/resources/data/basedefense/ward_core/waves.json`, with each default explained in comments.
 To change them in a world, copy that file into a datapack at `data/basedefense/ward_core/waves.json`
-and run `/reload`.
+and run `/reload`. Reward loot tables are in `data/basedefense/loot_table/ward_core/`, overridable the same way.
 
 Which blocks lured mobs can get through is set by block tags, overridable the same way:
 - `data/basedefense/tags/block/ward_core_mob_proof.json`: blocks no mob will dig through.

@@ -1,5 +1,6 @@
 package com.scryhat.basedefense;
 
+import com.scryhat.basedefense.block.WardCoreSidebar;
 import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.debug.TestForts;
 import com.scryhat.basedefense.debug.TestLayouts;
@@ -11,6 +12,8 @@ import com.scryhat.basedefense.registry.ModBlocks;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 
 import net.minecraft.resources.Identifier;
@@ -40,6 +43,10 @@ public class BaseDefense implements ModInitializer {
 		ModAttachments.init();
 
 		ResourceLoader.get(PackType.SERVER_DATA).registerReloadListener(id("wave_settings"), WaveSettings.reloadListener());
+
+		// The Ward Core sidebar is sent per player; forget what a player was shown once their client is gone.
+		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> WardCoreSidebar.forget(handler.getPlayer().getUUID()));
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> WardCoreSidebar.forgetAll());
 
 		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS)
 				.register(output -> output.insertAfter(Blocks.BEACON, ModBlocks.WARD_CORE));

@@ -33,6 +33,11 @@ import org.jspecify.annotations.Nullable;
  * waves. Right-click with one to add it; sneak-right-click to add the whole stack. Right-click with an
  * empty hand to see its status.
  *
+ * <p>Each wave the core holds out through banks rewards (see {@link WaveSettings#rewards()}), shown on the
+ * sidebar of players nearby. The bank is paid out on top of the core when the run ends, or when a player
+ * sneak-right-clicks it with an empty hand to cash out early (unused fuel stays; sneak-right-click again to
+ * start a new run). A strike loses the bank along with the fuel.
+ *
  * <p>While powered it calls every hostile mob within {@link WardCoreBlockEntity#ATTRACT_RADIUS} blocks to it.
  * If one reaches the core and strikes it, the core shuts off and all of its fuel is lost. Mobs go for a
  * nearby player they can see first, and dig through walls in their way to the core (see
@@ -110,7 +115,14 @@ public class WardCoreBlock extends BaseEntityBlock {
 			return InteractionResult.SUCCESS;
 		}
 		if (level.getBlockEntity(pos) instanceof WardCoreBlockEntity core) {
-			player.sendOverlayMessage(core.statusMessage());
+			if (player.isShiftKeyDown() && core.cashOut()) {
+				player.sendOverlayMessage(Component.translatable("block.basedefense.ward_core.cashed_out"));
+			} else {
+				if (player.isShiftKeyDown()) {
+					core.start();
+				}
+				player.sendOverlayMessage(core.statusMessage());
+			}
 		}
 		return InteractionResult.SUCCESS_SERVER;
 	}

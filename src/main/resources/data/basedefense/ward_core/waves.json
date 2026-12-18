@@ -74,5 +74,30 @@
 		{ "item": "minecraft:amethyst_shard", "waves": 2 },
 		{ "item": "minecraft:emerald",        "waves": 5 },
 		{ "item": "minecraft:ominous_bottle", "waves": 10, "start_wave": 5 }
+	],
+
+	// What the core banks for each wave it holds out through (a wave counts once
+	// its wave_interval is up and the core was never struck). The bank shows on
+	// the sidebar of players nearby and is paid out on top of the core when the
+	// run ends, or early when a player cashes out (sneak-use with an empty hand).
+	// A strike loses it all.
+	// Each entry is a loot table, rolled after every wave it covers:
+	//   loot_table: the table's id (put your own in a datapack under loot_table/).
+	//   from_wave:  first wave it covers. Default 1.
+	//   to_wave:    last wave it covers. Default: no end.
+	//   every:      roll only every this many waves, counting from from_wave. Default 1.
+	// An empty list turns rewards off.
+	"rewards": [
+		// Every wave: more and better as the run goes on.
+		{ "loot_table": "basedefense:ward_core/wave_early", "from_wave": 1,  "to_wave": 4 },
+		{ "loot_table": "basedefense:ward_core/wave_mid",   "from_wave": 5,  "to_wave": 9 },
+		{ "loot_table": "basedefense:ward_core/wave_high",  "from_wave": 10, "to_wave": 14 },
+		{ "loot_table": "basedefense:ward_core/wave_late",  "from_wave": 15 },
+		// Milestones: an enchanted book at 5; diamonds, a better book and maybe a
+		// totem at 10; from 15, every 5 waves: a totem, golden apples, a strong book
+		// and a chance of netherite scrap and an enchanted golden apple.
+		{ "loot_table": "basedefense:ward_core/milestone_5",  "from_wave": 5,  "to_wave": 5 },
+		{ "loot_table": "basedefense:ward_core/milestone_10", "from_wave": 10, "to_wave": 10 },
+		{ "loot_table": "basedefense:ward_core/milestone_15", "from_wave": 15, "every": 5 }
 	]
 }

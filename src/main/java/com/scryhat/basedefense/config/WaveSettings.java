@@ -10,7 +10,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
@@ -19,6 +21,7 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.storage.loot.LootTable;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -38,7 +41,8 @@ public record WaveSettings(
 		int spawnAttempts,
 		List<MobEntry> mobs,
 		int maxFuelWaves,
-		List<FuelEntry> fuel) {
+		List<FuelEntry> fuel,
+		List<RewardEntry> rewards) {
 
 	/**
 	 * One kind of wave mob: picked {@code weight} times as often as a weight-1 entry, from wave
@@ -52,6 +56,16 @@ public record WaveSettings(
 	 * starts at wave {@code startWave} instead of wave 1 (when that is later).
 	 */
 	public record FuelEntry(Item item, int waves, int startWave) {
+	}
+
+	/**
+	 * A reward loot table, rolled into the core's bank each time it holds out through a wave from
+	 * {@code fromWave} to {@code toWave}, every {@code every} waves counting from {@code fromWave}.
+	 */
+	public record RewardEntry(ResourceKey<LootTable> lootTable, int fromWave, int toWave, int every) {
+		public boolean appliesTo(int wave) {
+			return wave >= fromWave && wave <= toWave && (wave - fromWave) % every == 0;
+		}
 	}
 
 	/** The built-in values; keep in step with the mod's own waves.json. */
@@ -69,7 +83,20 @@ public record WaveSettings(
 			new FuelEntry(Items.REDSTONE, 1, 1),
 			new FuelEntry(Items.AMETHYST_SHARD, 2, 1),
 			new FuelEntry(Items.EMERALD, 5, 1),
-			new FuelEntry(Items.OMINOUS_BOTTLE, 10, 5)));
+			new FuelEntry(Items.OMINOUS_BOTTLE, 10, 5)),
+			List.of(
+			reward("wave_early", 1, 4, 1),
+			reward("wave_mid", 5, 9, 1),
+			reward("wave_high", 10, 14, 1),
+			reward("wave_late", 15, Integer.MAX_VALUE, 1),
+			reward("milestone_5", 5, 5, 1),
+			reward("milestone_10", 10, 10, 1),
+			reward("milestone_15", 15, Integer.MAX_VALUE, 5)));
+
+	private static RewardEntry reward(String table, int fromWave, int toWave, int every) {
+		return new RewardEntry(ResourceKey.create(Registries.LOOT_TABLE, BaseDefense.id("ward_core/" + table)),
+				fromWave, toWave, every);
+	}
 
 	public static final Identifier FILE = BaseDefense.id("ward_core/waves.json");
 
@@ -145,8 +172,9 @@ public record WaveSettings(
 		List<MobEntry> mobs = readMobs(json, d.mobs);
 		int maxFuelWaves = readInt(json, "max_fuel_waves", d.maxFuelWaves, 1);
 		List<FuelEntry> fuel = readFuel(json, d.fuel);
+		List<RewardEntry> rewards = readRewards(json, d.rewards);
 		return new WaveSettings(firstWaveDelay, waveInterval, baseWaveSize, waveGrowth, minDistance, maxDistance,
-				spawnAttempts, mobs, maxFuelWaves, fuel);
+				spawnAttempts, mobs, maxFuelWaves, fuel, rewards);
 	}
 
 	private static int readInt(JsonObject json, String key, int fallback, int min) {
@@ -268,5 +296,35 @@ public record WaveSettings(
 			return fallback;
 		}
 		return List.copyOf(fuel);
+	}
+
+	/**
+	 * Reads the reward list: objects with {@code loot_table} and optional {@code from_wave} (default 1),
+	 * {@code to_wave} (default no end) and {@code every} (default 1). An empty list means no rewards.
+	 */
+	private static List<RewardEntry> readRewards(JsonObject json, List<RewardEntry> fallback) {
+		JsonElement value = json.get("rewards");
+		if (value == null) {
+			return fallback;
+		}
+		if (!value.isJsonArray()) {
+			BaseDefense.LOGGER.warn("{}: rewards must be a list; using defaults", FILE);
+			return fallback;
+		}
+		List<RewardEntry> rewards = new ArrayList<>();
+		for (JsonElement element : value.getAsJsonArray()) {
+			JsonElement table = element.isJsonObject() ? element.getAsJsonObject().get("loot_table") : null;
+			Identifier id = table != null && table.isJsonPrimitive() ? Identifier.tryParse(table.getAsString()) : null;
+			if (id == null) {
+				BaseDefense.LOGGER.warn("{}: reward {} needs a loot_table id; skipped", FILE, element);
+				continue;
+			}
+			JsonObject object = element.getAsJsonObject();
+			int fromWave = readInt(object, "from_wave", 1, 1);
+			int toWave = readInt(object, "to_wave", Integer.MAX_VALUE, fromWave);
+			int every = readInt(object, "every", 1, 1);
+			rewards.add(new RewardEntry(ResourceKey.create(Registries.LOOT_TABLE, id), fromWave, toWave, every));
+		}
+		return List.copyOf(rewards);
 	}
 }

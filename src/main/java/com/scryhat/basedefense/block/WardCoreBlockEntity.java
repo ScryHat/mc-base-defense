@@ -5,9 +5,16 @@ import com.scryhat.basedefense.debug.WardCoreDebug;
 import com.scryhat.basedefense.entity.ai.WardCoreAttractGoal;
 import com.scryhat.basedefense.registry.ModBlockEntities;
 import com.scryhat.basedefense.registry.ModTags;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerBossEvent;
@@ -16,8 +23,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.BossEvent;
+import net.minecraft.world.Containers;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -26,7 +35,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 public class WardCoreBlockEntity extends BlockEntity {
@@ -58,6 +71,13 @@ public class WardCoreBlockEntity extends BlockEntity {
 	 * Ticks until the next wave (or, with no fuel left, until the run ends); -1 means no run is going.
 	 */
 	private int waveCooldown = -1;
+	/**
+	 * Rewards banked this run, paid out when the run ends or the player cashes out, and lost if the core is
+	 * struck. Stacks are kept within their usual size.
+	 */
+	private final List<ItemStack> rewards = new ArrayList<>();
+	/** Cashed out with fuel left: idle until fuel is added or it is started again. */
+	private boolean stopped;
 	/** Debug mode: fuel (in waves) added since the last fuel log line, and the game time of the latest. Not saved. */
 	private int unloggedFuelWaves;
 	private long lastFuelTime;
@@ -147,15 +167,21 @@ public class WardCoreBlockEntity extends BlockEntity {
 		double rangeSqr = WAVE_BAR_RANGE * WAVE_BAR_RANGE;
 		double x = pos.getX() + 0.5;
 		double z = pos.getZ() + 0.5;
+		List<ServerPlayer> viewers = new ArrayList<>();
 		for (ServerPlayer player : level.players()) {
 			double dx = player.getX() - x;
 			double dz = player.getZ() - z;
 			if (dx * dx + dz * dz <= rangeSqr) {
 				bar.addPlayer(player);
+				viewers.add(player);
 			} else {
 				bar.removePlayer(player);
 			}
 		}
+		WardCoreSidebar.update(level.getServer(), GlobalPos.of(level.dimension(), pos), viewers,
+				Component.translatable("block.basedefense.ward_core.sidebar.title").withStyle(ChatFormatting.GOLD,
+						ChatFormatting.BOLD),
+				sidebarLines());
 		// Players who left this dimension (or the game) since the last update.
 		for (ServerPlayer player : List.copyOf(bar.getPlayers())) {
 			if (player.level() != level || player.isRemoved()) {
@@ -164,11 +190,59 @@ public class WardCoreBlockEntity extends BlockEntity {
 		}
 	}
 
+	/**
+	 * The sidebar's lines: each reward banked (alike items together, in the order first banked), then what
+	 * is at stake and how to cash out.
+	 */
+	private List<Component> sidebarLines() {
+		// Keyed by name, so e.g. enchanted books with different enchantments count as one line.
+		Map<String, RewardTotal> totals = new LinkedHashMap<>();
+		for (ItemStack stack : rewards) {
+			totals.computeIfAbsent(stack.getHoverName().getString(), name -> new RewardTotal(stack.getStyledHoverName()))
+					.count += stack.getCount();
+		}
+		List<Component> lines = new ArrayList<>();
+		int footer = 3;
+		int room = WardCoreSidebar.MAX_LINES - footer;
+		if (totals.isEmpty()) {
+			lines.add(Component.translatable("block.basedefense.ward_core.sidebar.empty").withStyle(ChatFormatting.GRAY,
+					ChatFormatting.ITALIC));
+		}
+		int shown = 0;
+		for (RewardTotal total : totals.values()) {
+			if (shown == room - 1 && totals.size() > room) {
+				lines.add(Component.translatable("block.basedefense.ward_core.sidebar.more", totals.size() - shown)
+						.withStyle(ChatFormatting.GRAY));
+				break;
+			}
+			lines.add(Component.translatable("block.basedefense.ward_core.sidebar.reward",
+					Component.literal(Integer.toString(total.count)).withStyle(ChatFormatting.YELLOW), total.name));
+			shown++;
+		}
+		lines.add(Component.empty());
+		lines.add(Component.translatable("block.basedefense.ward_core.sidebar.at_stake").withStyle(ChatFormatting.RED));
+		lines.add(Component.translatable("block.basedefense.ward_core.sidebar.cash_out").withStyle(ChatFormatting.GRAY));
+		return lines;
+	}
+
+	/** How many of one reward the bank holds, for the sidebar. */
+	private static final class RewardTotal {
+		final Component name;
+		int count;
+
+		RewardTotal(Component name) {
+			this.name = name;
+		}
+	}
+
 	private void clearWaveBar() {
 		ServerBossEvent bar = waveBar;
 		if (bar != null) {
 			bar.removeAllPlayers();
 			waveBar = null;
+		}
+		if (level instanceof ServerLevel serverLevel) {
+			WardCoreSidebar.clear(serverLevel.getServer(), GlobalPos.of(serverLevel.dimension(), worldPosition));
 		}
 	}
 
@@ -214,21 +288,119 @@ public class WardCoreBlockEntity extends BlockEntity {
 				fuelWaves > 0 ? "next wave (" + (wave + 1) + ")" : "run ends", waveCooldown / 20);
 	}
 
-	/** The core held out through all of wave {@code survived}'s interval. */
+	/**
+	 * The core held out through all of wave {@code survived}'s interval: every reward loot table for that
+	 * wave is rolled into the bank.
+	 */
 	private void onWaveSurvived(ServerLevel level, BlockPos pos, int survived) {
-		WardCoreDebug.log("Ward Core {} held out through wave {}", WardCoreDebug.describe(pos), survived);
+		LootParams params = new LootParams.Builder(level).withParameter(LootContextParams.ORIGIN, Vec3.atCenterOf(pos))
+				.create(LootContextParamSets.CHEST);
+		List<ItemStack> gained = new ArrayList<>();
+		for (WaveSettings.RewardEntry entry : WaveSettings.get().rewards()) {
+			if (entry.appliesTo(survived)) {
+				level.getServer().reloadableRegistries().getLootTable(entry.lootTable()).getRandomItems(params, gained::add);
+			}
+		}
+		gained.forEach(this::bank);
+		setChanged();
+		if (!gained.isEmpty()) {
+			level.playSound(null, pos, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS, 2.0F, 1.0F);
+			level.sendParticles(ParticleTypes.HAPPY_VILLAGER, pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5, 10,
+					0.4, 0.3, 0.4, 0.0);
+		}
+		WardCoreDebug.log("Ward Core {} held out through wave {}: banked {}", WardCoreDebug.describe(pos), survived,
+				gained.stream().map(stack -> stack.getCount() + " " + stack.getHoverName().getString()).toList());
 	}
 
-	/** The fuel ran out and the core held out through the last wave. */
+	/** Adds {@code stack} to the bank, topping up stacks of the same item first. */
+	private void bank(ItemStack stack) {
+		for (ItemStack held : rewards) {
+			if (stack.isEmpty()) {
+				return;
+			}
+			if (ItemStack.isSameItemSameComponents(held, stack) && held.getCount() < held.getMaxStackSize()) {
+				int moved = Math.min(stack.getCount(), held.getMaxStackSize() - held.getCount());
+				held.grow(moved);
+				stack.shrink(moved);
+			}
+		}
+		if (!stack.isEmpty()) {
+			rewards.add(stack.copy());
+		}
+	}
+
+	/** Drops the bank on top of the core and empties it. */
+	private void payOut(Level level, BlockPos pos) {
+		for (ItemStack stack : rewards) {
+			Block.popResourceFromFace(level, pos, Direction.UP, stack.copy());
+		}
+		rewards.clear();
+		setChanged();
+	}
+
+	/** The fuel ran out and the core held out through the last wave: the bank is paid out. */
 	private void completeRun(ServerLevel level, BlockPos pos) {
-		WardCoreDebug.log("Ward Core {} run complete after wave {}", WardCoreDebug.describe(pos), wave);
+		WardCoreDebug.log("Ward Core {} run complete after wave {}: paying out {} stack(s)",
+				WardCoreDebug.describe(pos), wave, rewards.size());
 		level.playSound(null, pos, SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.BLOCKS, 1.0F, 1.0F);
+		payOut(level, pos);
 		resetWaves();
 	}
 
-	/** True while a run is going or the core has fuel to start one. */
+	/**
+	 * Stops the run early and pays out the bank; fuel not yet used stays, and the core sits idle until
+	 * {@link #start started} again. Returns false if no run was going.
+	 */
+	public boolean cashOut() {
+		Level level = this.level;
+		if (level == null || waveCooldown < 0) {
+			return false;
+		}
+		WardCoreDebug.log("Ward Core {} cashed out at wave {}: paying out {} stack(s), fuel for {} wave(s) kept",
+				WardCoreDebug.describe(worldPosition), wave, rewards.size(), fuelWaves);
+		level.playSound(null, worldPosition, SoundEvents.PLAYER_LEVELUP, SoundSource.BLOCKS, 1.0F, 1.0F);
+		payOut(level, worldPosition);
+		resetWaves();
+		stopped = fuelWaves > 0;
+		setChanged();
+		return true;
+	}
+
+	/** Starts a core that was cashed out with fuel left. Returns false if it wasn't stopped. */
+	public boolean start() {
+		if (!stopped || fuelWaves <= 0) {
+			return false;
+		}
+		stopped = false;
+		setChanged();
+		return true;
+	}
+
+	/** True while a run is going or the core has fuel to start one (unless it was cashed out and left idle). */
 	public boolean isRunning() {
-		return fuelWaves > 0 || waveCooldown >= 0;
+		return !stopped && (fuelWaves > 0 || waveCooldown >= 0);
+	}
+
+	/** What the core has banked this run (read-only). */
+	public List<ItemStack> getRewards() {
+		return Collections.unmodifiableList(rewards);
+	}
+
+	public boolean isStopped() {
+		return stopped && fuelWaves > 0;
+	}
+
+	/** Broken or replaced: whatever is banked drops, as if cashed out. */
+	@Override
+	public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+		super.preRemoveSideEffects(pos, state);
+		Level level = this.level;
+		if (level != null && !level.isClientSide() && !rewards.isEmpty()) {
+			for (ItemStack stack : rewards) {
+				Containers.dropItemStack(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, stack.copy());
+			}
+			rewards.clear();
+		}
 	}
 
 	/** Run over (completed, or struck): the next run starts over from wave 1. */
@@ -265,10 +437,12 @@ public class WardCoreBlockEntity extends BlockEntity {
 			return;
 		}
 		if (isRunning()) {
-			WardCoreDebug.log("Ward Core {} knocked out at wave {}: fuel for {} wave(s) lost",
-					WardCoreDebug.describe(worldPosition), wave, fuelWaves);
+			WardCoreDebug.log("Ward Core {} knocked out at wave {}: fuel for {} wave(s) and {} banked stack(s) lost",
+					WardCoreDebug.describe(worldPosition), wave, fuelWaves, rewards.size());
 		}
 		fuelWaves = 0;
+		rewards.clear();
+		stopped = false;
 		resetWaves();
 		setChanged();
 		BlockState state = getBlockState();
@@ -308,6 +482,7 @@ public class WardCoreBlockEntity extends BlockEntity {
 		int accepted = Math.max(0, Math.min(items, room));
 		if (accepted > 0) {
 			fuelWaves += accepted * fuel.waves();
+			stopped = false;
 			if (waveCooldown < 0 && wave < fuel.startWave() - 1) {
 				wave = fuel.startWave() - 1;
 			}
@@ -332,6 +507,11 @@ public class WardCoreBlockEntity extends BlockEntity {
 				: String.format("%d:%02d", minutes, seconds);
 	}
 
+	/** The latest wave sent this run (0 before the first). */
+	public int getWave() {
+		return wave;
+	}
+
 	public int getFuelWaves() {
 		return fuelWaves;
 	}
@@ -345,6 +525,9 @@ public class WardCoreBlockEntity extends BlockEntity {
 
 	public Component statusMessage() {
 		Level level = this.level;
+		if (isStopped()) {
+			return Component.translatable("block.basedefense.ward_core.status.stopped", fuelText(fuelWaves));
+		}
 		if (!isRunning()) {
 			return Component.translatable("block.basedefense.ward_core.status.no_fuel");
 		}
@@ -360,6 +543,9 @@ public class WardCoreBlockEntity extends BlockEntity {
 		fuelWaves = Math.max(0, input.getIntOr("fuel_waves", 0));
 		wave = Math.max(0, input.getIntOr("wave", 0));
 		wavesSent = Math.max(0, input.getIntOr("waves_sent", 0));
+		stopped = input.getBooleanOr("stopped", false);
+		rewards.clear();
+		input.read("rewards", ItemStack.CODEC.listOf()).ifPresent(rewards::addAll);
 		waveCooldown = Math.max(-1, input.getIntOr("wave_cooldown", -1));
 	}
 
@@ -369,6 +555,10 @@ public class WardCoreBlockEntity extends BlockEntity {
 		output.putInt("fuel_waves", fuelWaves);
 		output.putInt("wave", wave);
 		output.putInt("waves_sent", wavesSent);
+		output.putBoolean("stopped", stopped);
+		if (!rewards.isEmpty()) {
+			output.store("rewards", ItemStack.CODEC.listOf(), List.copyOf(rewards));
+		}
 		output.putInt("wave_cooldown", waveCooldown);
 	}
 }

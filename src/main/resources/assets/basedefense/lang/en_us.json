@@ -10,5 +10,13 @@
   "block.basedefense.ward_core.wave_bar.paused": "Wave %s of %s · paused (no view of the sky)",
   "block.basedefense.ward_core.fuel.one": "1 wave of fuel",
   "block.basedefense.ward_core.fuel.many": "%s waves of fuel",
-  "block.basedefense.ward_core.wave_bar.last": "Wave %s of %s · hold out %s more"
+  "block.basedefense.ward_core.wave_bar.last": "Wave %s of %s · hold out %s more",
+  "block.basedefense.ward_core.status.stopped": "Ward Core: stopped (%s left) · sneak-use with an empty hand to start",
+  "block.basedefense.ward_core.cashed_out": "Ward Core: cashed out, rewards paid out",
+  "block.basedefense.ward_core.sidebar.title": "Ward Core Rewards",
+  "block.basedefense.ward_core.sidebar.empty": "Nothing yet: hold out a wave",
+  "block.basedefense.ward_core.sidebar.reward": "%s × %s",
+  "block.basedefense.ward_core.sidebar.more": "…and %s more",
+  "block.basedefense.ward_core.sidebar.at_stake": "Lost if the core is struck!",
+  "block.basedefense.ward_core.sidebar.cash_out": "Sneak-use empty-handed: cash out"
 }
