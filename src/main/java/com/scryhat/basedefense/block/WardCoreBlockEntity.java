@@ -139,6 +139,7 @@ public class WardCoreBlockEntity extends BlockEntity {
 
 	/** A mob has hit the core: it shuts off at once and all of its fuel is lost. */
 	public void onStruck() {
+		Level level = this.level;
 		if (level == null || level.isClientSide()) {
 			return;
 		}
@@ -210,7 +211,8 @@ public class WardCoreBlockEntity extends BlockEntity {
 
 	public Component statusMessage() {
 		String key;
-		if (!hasSkyAccess(level, worldPosition)) {
+		Level level = this.level;
+		if (level == null || !hasSkyAccess(level, worldPosition)) {
 			key = "block.basedefense.ward_core.status.no_sky";
 		} else if (fuelTicks <= 0) {
 			key = "block.basedefense.ward_core.status.no_fuel";

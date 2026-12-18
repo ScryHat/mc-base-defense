@@ -16,6 +16,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Ward Core wave settings, read from {@code data/basedefense/ward_core/waves.json}.
@@ -175,7 +176,7 @@ public record WaveSettings(
 		return List.copyOf(mobs);
 	}
 
-	private static MobEntry readMob(JsonElement element) {
+	private static @Nullable MobEntry readMob(JsonElement element) {
 		JsonElement typeElement = element;
 		int weight = 1;
 		int fromWave = 1;

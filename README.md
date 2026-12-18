@@ -10,6 +10,7 @@ A Fabric mod for Minecraft 26.4.
 ./gradlew build        # jar ends up in build/libs/
 ./gradlew runClient    # launch Minecraft with the mod loaded
 ./gradlew runServer    # launch a dedicated dev server
+./gradlew runGametest  # headless check that the mod loads (datapacks, commands) and its game tests pass
 ```
 
 Versions (Minecraft, Fabric Loader, Fabric API, Loom) live in `gradle.properties`.
@@ -34,3 +35,16 @@ strikes on the core) are logged with a `[debug]` prefix, and wave timers are cut
 the first wave comes as soon as a core powers up, then one every 15 seconds. `waves.json` is not
 changed and its timers apply again once debug mode is off. On by default in `runClient`/`runServer`,
 off in a normal install; not saved across restarts.
+
+## Test layouts
+Save a build (e.g. a base around a Ward Core) and put it back after mobs have been at it. Cheats needed.
+- `/basedefense layout save <name> <from> <to>`: saves every block in the box, air included.
+- `/basedefense layout load <name> [<pos>]`: puts it back where it was saved (or with its low corner at `pos`),
+  refilling anything dug out. Mobs and items in the area are left alone.
+- `/basedefense layout convert <name> <from> <to>`: turns every `from` block in the layout's box into `to`
+  (e.g. `minecraft:stone minecraft:obsidian`). Changes the world, not the saved copy.
+- `/basedefense layout swap <name> <a> <b>`: swaps two kinds of block in the layout's box.
+- `/basedefense layout list`
+
+Layouts are kept per world: the blocks as a structure template in the world's `generated/basedefense/structure/layout/`
+folder (also usable with `/place template basedefense:layout/<name>`), and where each came from in its saved data.

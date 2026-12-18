@@ -20,6 +20,18 @@ loom {
 			sourceSet sourceSets.client
 		}
 	}
+
+	runs {
+		// Headless server that loads the mod (datapacks, command tree included), runs any game tests and exits.
+		// Fails if the mod breaks server startup, e.g. a command Minecraft can't register. No world or EULA needed.
+		gametest {
+			server()
+			name "Game Test"
+			property "fabric-api.gametest"
+			property "fabric-api.gametest.report-file", "${project.layout.buildDirectory.get()}/gametest/report.xml"
+			runDir "build/gametest"
+		}
+	}
 }
 
 dependencies {

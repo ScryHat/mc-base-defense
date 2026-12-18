@@ -10,6 +10,7 @@ import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -47,6 +48,7 @@ import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Pulls a hostile mob toward a powered Ward Core and makes it strike the core once it is in reach.
@@ -149,15 +151,15 @@ public class WardCoreAttractGoal extends Goal {
 
 	private final Mob mob;
 	private final Role role;
-	private Vec3 waypoint;
-	private BlockPos corePos;
+	private @Nullable Vec3 waypoint;
+	private BlockPos corePos = BlockPos.ZERO;
 	private long luredUntil;
 	private int repathCooldown;
 	private int windup;
 
 	private double bestDistSqr;
 	private int noProgressTicks;
-	private BlockPos breakPos;
+	private @Nullable BlockPos breakPos;
 	private int breakTicks;
 	private int breakTime;
 	private int lastBreakStage;
@@ -166,14 +168,14 @@ public class WardCoreAttractGoal extends Goal {
 	/** Whether the mob still had a full path to the core when it started tunnelling. */
 	private boolean dugFromFullPath;
 	/** Where the mob stood, and which way it faced (null: straight down), when it picked the block it is on. */
-	private BlockPos digFeet;
-	private Direction digDir;
+	private @Nullable BlockPos digFeet;
+	private @Nullable Direction digDir;
 	/** Ticks left to step into the gap just cleared; 0 when not stepping. */
 	private int advanceTicks;
 	/** Spots this mob has dug out, oldest first. */
 	private final Set<BlockPos> dugOut = new LinkedHashSet<>();
 	/** Where an enderman lifted the block it is carrying from (it won't put it back there); null if none. */
-	private BlockPos liftedFrom;
+	private @Nullable BlockPos liftedFrom;
 	private int carryTicks;
 	/**
 	 * Debug mode: the blockages this mob has already reported (the blocking block, or {@link #NOTHING_SOLID}),
@@ -217,7 +219,7 @@ public class WardCoreAttractGoal extends Goal {
 	private void setCore(BlockPos pos) {
 		long now = mob.level().getGameTime();
 		// Stick with the current core while it is still calling; otherwise switch to whichever core called.
-		if (corePos == null || corePos.equals(pos) || now > luredUntil) {
+		if (corePos.equals(pos) || now > luredUntil) {
 			if (!pos.equals(corePos) || now > luredUntil) {
 				WardCoreDebug.log("{} lured by Ward Core {}", WardCoreDebug.describe(mob), WardCoreDebug.describe(pos));
 			}
@@ -228,8 +230,8 @@ public class WardCoreAttractGoal extends Goal {
 		}
 	}
 
-	private WardCoreBlockEntity activeCore() {
-		if (corePos == null || mob.level().getGameTime() > luredUntil) {
+	private @Nullable WardCoreBlockEntity activeCore() {
+		if (mob.level().getGameTime() > luredUntil) {
 			return null;
 		}
 		if (mob.level().getBlockEntity(corePos) instanceof WardCoreBlockEntity core && core.isPowered()) {
@@ -462,9 +464,11 @@ public class WardCoreAttractGoal extends Goal {
 	 */
 	private void tickTravel() {
 		boolean stuck = isStuck();
-		boolean arrived = waypoint != null && mob.distanceToSqr(waypoint) < WAYPOINT_ARRIVED_SQR;
-		if (waypoint == null || arrived || stuck || (mob.getNavigation().isDone() && repathCooldown <= 1)) {
-			waypoint = pickWaypoint();
+		Vec3 target = waypoint;
+		boolean arrived = target != null && mob.distanceToSqr(target) < WAYPOINT_ARRIVED_SQR;
+		if (target == null || arrived || stuck || (mob.getNavigation().isDone() && repathCooldown <= 1)) {
+			target = pickWaypoint();
+			waypoint = target;
 			repathCooldown = 0;
 			if (stuck) {
 				resetProgress();
@@ -472,7 +476,7 @@ public class WardCoreAttractGoal extends Goal {
 		}
 		if (--repathCooldown <= 0) {
 			repathCooldown = adjustedTickDelay(REPATH_INTERVAL);
-			mob.getNavigation().moveTo(waypoint.x, waypoint.y, waypoint.z, SPEED);
+			mob.getNavigation().moveTo(target.x, target.y, target.z, SPEED);
 		}
 	}
 
@@ -497,7 +501,7 @@ public class WardCoreAttractGoal extends Goal {
 	// --- Getting stuck -------------------------------------------------------------------------------
 
 	private void resetProgress() {
-		bestDistSqr = corePos == null ? Double.MAX_VALUE : mob.distanceToSqr(Vec3.atCenterOf(corePos));
+		bestDistSqr = mob.distanceToSqr(Vec3.atCenterOf(corePos));
 		noProgressTicks = 0;
 	}
 
@@ -525,7 +529,7 @@ public class WardCoreAttractGoal extends Goal {
 	 * core along its main axis, then the other axis), plus headroom to climb up or the floor to drop down
 	 * when the core is higher or lower. Returns null if there is nothing it can break.
 	 */
-	private BlockPos findObstacle() {
+	private @Nullable BlockPos findObstacle() {
 		if (!canGrief()) {
 			return null;
 		}
@@ -570,7 +574,7 @@ public class WardCoreAttractGoal extends Goal {
 		return Math.max(1, Mth.ceil(mob.getBbHeight()));
 	}
 
-	private BlockPos findObstacleToward(BlockPos feet, Direction dir, int dy, int height) {
+	private @Nullable BlockPos findObstacleToward(BlockPos feet, Direction dir, int dy, int height) {
 		BlockPos front = feet.relative(dir);
 		if (dy > 0) {
 			// Climbing: clear headroom above the mob and above the step in front, keep the step itself.
@@ -647,6 +651,10 @@ public class WardCoreAttractGoal extends Goal {
 
 	private void tickBreaking() {
 		Level level = mob.level();
+		BlockPos breakPos = this.breakPos;
+		if (breakPos == null) {
+			return;
+		}
 		if (!canBreak(breakPos) || !canGrief()
 				|| mob.distanceToSqr(Vec3.atCenterOf(breakPos)) > BREAK_REACH_SQR) {
 			cancelBreaking();
@@ -667,7 +675,7 @@ public class WardCoreAttractGoal extends Goal {
 			if (++breakTicks >= breakTime) {
 				BlockPos cleared = breakPos;
 				lift(cleared);
-				breakPos = null;
+				this.breakPos = null;
 				breakTicks = 0;
 				onCleared(cleared);
 			}
@@ -710,10 +718,11 @@ public class WardCoreAttractGoal extends Goal {
 			endDigging();
 			return;
 		}
-		if (digDir != null) {
+		Direction dir = digDir;
+		if (dir != null) {
 			BlockPos feet = mob.blockPosition();
-			if (feet.equals(digFeet)) {
-				BlockPos next = findObstacleToward(feet, digDir, dyToCore(feet), mobHeight());
+			if (Objects.equals(feet, digFeet)) {
+				BlockPos next = findObstacleToward(feet, dir, dyToCore(feet), mobHeight());
 				if (next != null) {
 					startBreaking(next);
 					return;
@@ -726,12 +735,14 @@ public class WardCoreAttractGoal extends Goal {
 	/** Heads into the gap just opened (or lets the mob drop, after digging down). */
 	private void startAdvance() {
 		advanceTicks = ADVANCE_TICKS;
-		if (digDir == null) {
+		Direction dir = digDir;
+		BlockPos from = digFeet;
+		if (dir == null || from == null) {
 			return;
 		}
-		BlockPos front = digFeet.relative(digDir);
+		BlockPos front = from.relative(dir);
 		double x = front.getX() + 0.5;
-		double y = front.getY() + (dyToCore(digFeet) > 0 ? 1 : 0);
+		double y = front.getY() + (dyToCore(from) > 0 ? 1 : 0);
 		double z = front.getZ() + 0.5;
 		if (!mob.getNavigation().moveTo(x, y, z, SPEED)) {
 			mob.getMoveControl().setWantedPosition(x, y, z, SPEED);
@@ -748,7 +759,7 @@ public class WardCoreAttractGoal extends Goal {
 			endDigging();
 			return;
 		}
-		boolean moved = !mob.blockPosition().equals(digFeet);
+		boolean moved = !Objects.equals(mob.blockPosition(), digFeet);
 		if (!moved && advanceTicks > 0) {
 			return;
 		}
@@ -783,9 +794,7 @@ public class WardCoreAttractGoal extends Goal {
 		digging = false;
 		dugFromFullPath = false;
 		advanceTicks = 0;
-		if (corePos != null) {
-			resetProgress();
-		}
+		resetProgress();
 		repathCooldown = 0;
 	}
 
@@ -800,8 +809,9 @@ public class WardCoreAttractGoal extends Goal {
 	}
 
 	private void cancelBreaking() {
-		if (breakPos != null) {
-			mob.level().destroyBlockProgress(mob.getId(), breakPos, -1);
+		BlockPos breaking = breakPos;
+		if (breaking != null) {
+			mob.level().destroyBlockProgress(mob.getId(), breaking, -1);
 			breakPos = null;
 		}
 		breakTicks = 0;
@@ -820,9 +830,10 @@ public class WardCoreAttractGoal extends Goal {
 		}
 		Level level = mob.level();
 		BlockState state = level.getBlockState(pos);
-		if (enderman.getCarriedBlock() != null) {
+		BlockState own = enderman.getCarriedBlock();
+		if (own != null) {
 			// Already holding something of its own: put that down first.
-			dropAsItem(enderman.getCarriedBlock());
+			dropAsItem(own);
 		}
 		WardCoreDebug.log("{} lifted {}", WardCoreDebug.describe(mob), WardCoreDebug.describe(state, pos));
 		level.removeBlock(pos, false);
@@ -840,11 +851,11 @@ public class WardCoreAttractGoal extends Goal {
 	 * tunnel as it can reach. With nowhere to put it, it drops the block as an item.
 	 */
 	private void setDownCarriedBlock() {
-		if (!(mob instanceof Enderman enderman) || enderman.getCarriedBlock() == null) {
+		BlockState carried = mob instanceof Enderman holder ? holder.getCarriedBlock() : null;
+		if (!(mob instanceof Enderman enderman) || carried == null) {
 			liftedFrom = null;
 			return;
 		}
-		BlockState carried = enderman.getCarriedBlock();
 		Level level = mob.level();
 		BlockPos spot = findPlaceSpot(carried);
 		if (spot != null) {
@@ -862,7 +873,7 @@ public class WardCoreAttractGoal extends Goal {
 		liftedFrom = null;
 	}
 
-	private BlockPos findPlaceSpot(BlockState carried) {
+	private @Nullable BlockPos findPlaceSpot(BlockState carried) {
 		Level level = mob.level();
 		BlockPos feet = mob.blockPosition();
 		Vec3 core = Vec3.atCenterOf(corePos);
@@ -873,7 +884,7 @@ public class WardCoreAttractGoal extends Goal {
 		for (BlockPos pos : BlockPos.betweenClosed(feet.offset(-ENDERMAN_PLACE_RADIUS, -ENDERMAN_PLACE_HEIGHT, -ENDERMAN_PLACE_RADIUS),
 				feet.offset(ENDERMAN_PLACE_RADIUS, ENDERMAN_PLACE_HEIGHT, ENDERMAN_PLACE_RADIUS))) {
 			double distSqr = Vec3.atCenterOf(pos).distanceToSqr(core);
-			if (pos.equals(liftedFrom) || distSqr < minDistSqr || !canPlaceAt(level, pos, carried)) {
+			if (Objects.equals(pos, liftedFrom) || distSqr < minDistSqr || !canPlaceAt(level, pos, carried)) {
 				continue;
 			}
 			if (!dugOut.contains(pos)) {
