@@ -23,7 +23,7 @@ public final class ModTags {
 	public static final TagKey<Block> WARD_CORE_ENDERMAN_PROOF = TagKey.create(Registries.BLOCK, BaseDefense.id("ward_core_enderman_proof"));
 
 	/**
-	 * Hostile mobs a Ward Core never calls (e.g. slimes). Add a mob here to stop it being lured.
+	 * Hostile mobs a Ward Core never calls (e.g. magma cubes). Add a mob here to stop it being lured.
 	 * Defined in data/basedefense/tags/entity_type/ward_core_ignored.json.
 	 */
 	public static final TagKey<EntityType<?>> WARD_CORE_IGNORED = TagKey.create(Registries.ENTITY_TYPE, BaseDefense.id("ward_core_ignored"));

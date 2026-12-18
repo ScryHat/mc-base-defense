@@ -176,10 +176,12 @@ public class WardCoreAttractGoal extends Goal {
 	private BlockPos liftedFrom;
 	private int carryTicks;
 	/**
-	 * Debug mode: the block (or, with nothing solid in the way, the spot the mob stood on) it was last logged
-	 * as stuck at, so each mob reports each blockage once.
+	 * Debug mode: the blockages this mob has already reported (the blocking block, or {@link #NOTHING_SOLID}),
+	 * so it reports each one once however often it shuffles between them.
 	 */
-	private BlockPos loggedBlockedAt;
+	private final Set<Object> loggedBlockages = new LinkedHashSet<>();
+	private static final Object NOTHING_SOLID = new Object();
+	private static final int LOGGED_BLOCKAGE_MEMORY = 32;
 
 	public WardCoreAttractGoal(Mob mob) {
 		this.mob = mob;
@@ -402,11 +404,14 @@ public class WardCoreAttractGoal extends Goal {
 				blocker = pos.immutable();
 			}
 		}
-		BlockPos key = blocker != null ? blocker : feet.immutable();
-		if (key.equals(loggedBlockedAt)) {
+		if (!loggedBlockages.add(blocker != null ? blocker : NOTHING_SOLID)) {
 			return;
 		}
-		loggedBlockedAt = key;
+		if (loggedBlockages.size() > LOGGED_BLOCKAGE_MEMORY) {
+			Iterator<Object> oldest = loggedBlockages.iterator();
+			oldest.next();
+			oldest.remove();
+		}
 
 		String why;
 		if (blocker == null) {
