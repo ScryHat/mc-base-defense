@@ -7,9 +7,11 @@ import com.scryhat.basedefense.mixin.MobAccessor;
 import com.scryhat.basedefense.registry.ModTags;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
@@ -110,6 +112,13 @@ public class WardCoreAttractGoal extends Goal {
 	private static final int ADVANCE_TICKS = 20;
 	/** Farthest a mob drops when it takes a step down a ramp (more would hurt it). */
 	private static final int MAX_RAMP_DROP = 3;
+	/**
+	 * A mob doesn't take a ramp from the same spot again for this many ticks: its path may lead it back
+	 * there, and it would go up and down forever.
+	 */
+	private static final int RAMP_REPEAT_TICKS = 200;
+	/** A mob this much closer to the core than the walls it was besieging has got inside them. */
+	private static final double SIEGE_INSIDE_MARGIN = 1.5;
 
 	/** Path straight to the core only when it is this much inside the mob's follow range. */
 	private static final double PATH_RANGE_MARGIN = 4.0;
@@ -219,6 +228,8 @@ public class WardCoreAttractGoal extends Goal {
 	private double siegeBearing;
 	private double siegeRadius;
 	private int siegeRecheck;
+	/** Where the mob has recently taken a ramp from, and when (game time). */
+	private final Map<BlockPos, Long> rampsTaken = new HashMap<>();
 	/**
 	 * Debug mode: the blockages this mob has already reported (the blocking block, or {@link #NOTHING_SOLID}),
 	 * so it reports each one once however often it shuffles between them.
@@ -575,6 +586,15 @@ public class WardCoreAttractGoal extends Goal {
 	private void approachCore() {
 		double x = corePos.getX() + 0.5;
 		double z = corePos.getZ() + 0.5;
+		if (siegeTarget != null
+				&& horizontalDistance(mob.position(), Vec3.atCenterOf(corePos)) < siegeRadius - SIEGE_INSIDE_MARGIN) {
+			// Inside the walls it was besieging (over or through them): size things up again from here, rather
+			// than being drawn back out to its old spot.
+			WardCoreDebug.log("{} got inside the walls round Ward Core {}", WardCoreDebug.describe(mob),
+					WardCoreDebug.describe(corePos));
+			siegeTarget = null;
+			resetProgress();
+		}
 		if (siegeTarget == null || --siegeRecheck <= 0) {
 			siegeRecheck = SIEGE_RECHECK_REPATHS;
 			Path direct = mob.getNavigation().createPath(x, corePos.getY(), z, 1);
@@ -989,6 +1009,7 @@ public class WardCoreAttractGoal extends Goal {
 
 	/** Steps from where the mob stands one block {@code dir}: up onto a step, or off the edge of a drop. */
 	private void takeStep(Direction dir) {
+		rampsTaken.put(mob.blockPosition().immutable(), mob.level().getGameTime());
 		digFeet = mob.blockPosition();
 		digDir = dir;
 		startAdvance();
@@ -1005,6 +1026,11 @@ public class WardCoreAttractGoal extends Goal {
 		boolean besideCore = Math.abs(corePos.getX() - feet.getX()) <= 1 && Math.abs(corePos.getZ() - feet.getZ()) <= 1;
 		if (dy == 0 || besideCore || !mob.onGround()) {
 			// Right above or below the core, digging straight down (or reaching up) is the way.
+			return null;
+		}
+		long now = mob.level().getGameTime();
+		rampsTaken.values().removeIf(taken -> now - taken > RAMP_REPEAT_TICKS);
+		if (rampsTaken.containsKey(feet)) {
 			return null;
 		}
 		for (Direction dir : directionsToCore(feet)) {
