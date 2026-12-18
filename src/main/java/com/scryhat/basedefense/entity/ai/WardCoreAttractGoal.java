@@ -1,19 +1,35 @@
 package com.scryhat.basedefense.entity.ai;
 
+import com.scryhat.basedefense.BaseDefense;
 import com.scryhat.basedefense.block.WardCoreBlockEntity;
 import com.scryhat.basedefense.mixin.MobAccessor;
 import com.scryhat.basedefense.registry.ModTags;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.monster.Enderman;
+import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
+import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.entity.ai.util.LandRandomPos;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
@@ -38,6 +54,10 @@ import net.minecraft.world.phys.Vec3;
  * core it digs through the blocks in its way (needs the {@code mobGriefing} game rule; blocks in
  * {@link ModTags#WARD_CORE_MOB_PROOF} and unbreakable blocks are never broken). A core beyond the mob's
  * follow range is approached in short legs, without digging, until it is close enough to path to.
+ *
+ * <p>Some mobs handle the blocks in their way differently (see {@link Role}): creepers blow up instead of
+ * digging, endermen lift blocks out of the way (even mob-proof ones) and set them down nearby, and
+ * skeletons hunt players from twice as far but dig at half speed.
  */
 public class WardCoreAttractGoal extends Goal {
 	/** A lure lasts this long without being refreshed by the core. */
@@ -73,7 +93,49 @@ public class WardCoreAttractGoal extends Goal {
 	private static final int WAYPOINT_VERTICAL_RANGE = 7;
 	private static final double WAYPOINT_ARRIVED_SQR = 2.0 * 2.0;
 
+	/** Skeletons dig this many times slower than other mobs. */
+	private static final float SKELETON_BREAK_MULTIPLIER = 2.0F;
+	/** Skeletons notice and chase players this much farther than their normal follow range (16 -> 32). */
+	private static final double SKELETON_EXTRA_FOLLOW_RANGE = 16.0;
+	private static final Identifier SKELETON_HUNT_MODIFIER = BaseDefense.id("ward_core_hunt");
+	/** A player a skeleton is after, within this many blocks, takes priority over the core (seen or not). */
+	private static final double SKELETON_PLAYER_PRIORITY_RANGE = 32.0;
+
+	/** Ticks an enderman takes to lift a block, however hard it is. */
+	private static final int ENDERMAN_LIFT_TICKS = 20;
+	/** Ticks an enderman carries a lifted block before setting it down. */
+	private static final int ENDERMAN_CARRY_TICKS = 10;
+	/** How far (sideways, and up or down) from itself an enderman sets a lifted block down. */
+	private static final int ENDERMAN_PLACE_RADIUS = 3;
+	private static final int ENDERMAN_PLACE_HEIGHT = 2;
+
+	/** How a mob gets past blocks in its way. */
+	private enum Role {
+		/** Digs through them. */
+		DIGGER,
+		/** Skeletons: digs at half speed, but hunts players from farther away. */
+		ARCHER,
+		/** Creepers: blows up instead of digging. */
+		BOMBER,
+		/** Endermen: lifts blocks out of the way, even mob-proof ones, and sets them down nearby. */
+		MOVER;
+
+		static Role of(Mob mob) {
+			if (mob instanceof Creeper) {
+				return BOMBER;
+			}
+			if (mob instanceof Enderman) {
+				return MOVER;
+			}
+			if (mob instanceof AbstractSkeleton && !(mob instanceof WitherSkeleton)) {
+				return ARCHER;
+			}
+			return DIGGER;
+		}
+	}
+
 	private final Mob mob;
+	private final Role role;
 	private Vec3 waypoint;
 	private BlockPos corePos;
 	private long luredUntil;
@@ -86,10 +148,22 @@ public class WardCoreAttractGoal extends Goal {
 	private int breakTicks;
 	private int breakTime;
 	private int lastBreakStage;
+	/** Where an enderman lifted the block it is carrying from (it won't put it back there); null if none. */
+	private BlockPos liftedFrom;
+	private int carryTicks;
 
 	public WardCoreAttractGoal(Mob mob) {
 		this.mob = mob;
+		this.role = Role.of(mob);
 		setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
+		if (role == Role.ARCHER) {
+			// A wider follow range makes the skeleton's own targeting spot and keep players from farther off.
+			AttributeInstance followRange = mob.getAttribute(Attributes.FOLLOW_RANGE);
+			if (followRange != null) {
+				followRange.addOrUpdateTransientModifier(new AttributeModifier(SKELETON_HUNT_MODIFIER,
+						SKELETON_EXTRA_FOLLOW_RANGE, AttributeModifier.Operation.ADD_VALUE));
+			}
+		}
 	}
 
 	/** Calls {@code mob} toward the core at {@code pos}, adding this goal to it the first time. */
@@ -130,15 +204,21 @@ public class WardCoreAttractGoal extends Goal {
 		return null;
 	}
 
-	/** True while the mob is after a survival-mode player that is close by and in its line of sight. */
+	/**
+	 * True while the mob is after a survival-mode player that is close by and in its line of sight.
+	 * Skeletons count a player from farther off, and keep after one that has slipped out of sight (their
+	 * own targeting gives up on an unseen player after a few seconds).
+	 */
 	private boolean hasNearbyPlayerTarget() {
 		LivingEntity target = mob.getTarget();
+		boolean archer = role == Role.ARCHER;
+		double range = archer ? SKELETON_PLAYER_PRIORITY_RANGE : PLAYER_PRIORITY_RANGE;
 		return target instanceof Player player
 				&& player.isAlive()
 				&& !player.isCreative()
 				&& !player.isSpectator()
-				&& mob.distanceToSqr(player) <= PLAYER_PRIORITY_RANGE * PLAYER_PRIORITY_RANGE
-				&& mob.getSensing().hasLineOfSight(player);
+				&& mob.distanceToSqr(player) <= range * range
+				&& (archer || mob.getSensing().hasLineOfSight(player));
 	}
 
 	@Override
@@ -164,6 +244,9 @@ public class WardCoreAttractGoal extends Goal {
 		waypoint = null;
 		windup = 0;
 		cancelBreaking();
+		if (liftedFrom != null) {
+			setDownCarriedBlock();
+		}
 	}
 
 	@Override
@@ -176,6 +259,14 @@ public class WardCoreAttractGoal extends Goal {
 		WardCoreBlockEntity core = activeCore();
 		if (core == null) {
 			return;
+		}
+		if (mob instanceof Creeper creeper && creeper.isIgnited()) {
+			// Lit to blast through a wall: hold still until it goes off.
+			mob.getNavigation().stop();
+			return;
+		}
+		if (liftedFrom != null && --carryTicks <= 0) {
+			setDownCarriedBlock();
 		}
 		double x = corePos.getX() + 0.5;
 		double y = corePos.getY() + 0.5;
@@ -212,11 +303,14 @@ public class WardCoreAttractGoal extends Goal {
 		}
 
 		if (isStuck()) {
-			BlockPos obstacle = findObstacle();
-			if (obstacle != null) {
-				startBreaking(obstacle);
-			} else {
+			BlockPos obstacle = liftedFrom != null ? null : findObstacle();
+			if (obstacle == null) {
 				resetProgress();
+			} else if (mob instanceof Creeper creeper) {
+				// Creepers don't dig: they blow the wall open (and themselves with it).
+				creeper.ignite();
+			} else {
+				startBreaking(obstacle);
 			}
 		}
 	}
@@ -375,10 +469,25 @@ public class WardCoreAttractGoal extends Goal {
 		}
 		Level level = mob.level();
 		BlockState state = level.getBlockState(pos);
-		return !state.isAir()
-				&& !state.getCollisionShape(level, pos).isEmpty()
-				&& state.getDestroySpeed(level, pos) >= 0.0F
-				&& !state.is(ModTags.WARD_CORE_MOB_PROOF);
+		if (state.isAir()
+				|| state.getCollisionShape(level, pos).isEmpty()
+				|| state.getDestroySpeed(level, pos) < 0.0F) {
+			return false;
+		}
+		if (role == Role.MOVER) {
+			return canLift(state);
+		}
+		return !state.is(ModTags.WARD_CORE_MOB_PROOF);
+	}
+
+	/**
+	 * Endermen can lift mob-proof blocks too, but not ones that hold contents (chests, etc.) or are half of
+	 * a two-block thing (doors, beds), since those can't be carried whole.
+	 */
+	private static boolean canLift(BlockState state) {
+		return !state.hasBlockEntity()
+				&& !state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+				&& !state.hasProperty(BlockStateProperties.BED_PART);
 	}
 
 	private void startBreaking(BlockPos pos) {
@@ -386,7 +495,12 @@ public class WardCoreAttractGoal extends Goal {
 		float hardness = level.getBlockState(pos).getDestroySpeed(level, pos);
 		breakPos = pos.immutable();
 		breakTicks = 0;
-		breakTime = Math.max(MIN_BREAK_TICKS, Mth.ceil(hardness * BREAK_TICKS_PER_HARDNESS));
+		breakTime = switch (role) {
+			case MOVER -> ENDERMAN_LIFT_TICKS;
+			case ARCHER -> Math.max(MIN_BREAK_TICKS,
+					Mth.ceil(hardness * BREAK_TICKS_PER_HARDNESS * SKELETON_BREAK_MULTIPLIER));
+			default -> Math.max(MIN_BREAK_TICKS, Mth.ceil(hardness * BREAK_TICKS_PER_HARDNESS));
+		};
 		lastBreakStage = -1;
 		mob.getNavigation().stop();
 	}
@@ -402,6 +516,17 @@ public class WardCoreAttractGoal extends Goal {
 
 		mob.getNavigation().stop();
 		mob.getLookControl().setLookAt(breakPos.getX() + 0.5, breakPos.getY() + 0.5, breakPos.getZ() + 0.5);
+
+		if (role == Role.MOVER) {
+			if (++breakTicks >= breakTime) {
+				lift(breakPos);
+				breakPos = null;
+				breakTicks = 0;
+				resetProgress();
+				repathCooldown = 0;
+			}
+			return;
+		}
 
 		BlockState state = level.getBlockState(breakPos);
 		if (breakTicks % BREAK_SWING_INTERVAL == 0) {
@@ -432,5 +557,81 @@ public class WardCoreAttractGoal extends Goal {
 			breakPos = null;
 		}
 		breakTicks = 0;
+	}
+
+	// --- Endermen moving blocks ----------------------------------------------------------------------
+
+	/** The enderman takes the block at {@code pos} into its hands, leaving air behind. */
+	private void lift(BlockPos pos) {
+		if (!(mob instanceof Enderman enderman)) {
+			return;
+		}
+		Level level = mob.level();
+		BlockState state = level.getBlockState(pos);
+		if (enderman.getCarriedBlock() != null) {
+			// Already holding something of its own: put that down first.
+			dropAsItem(enderman.getCarriedBlock());
+		}
+		level.removeBlock(pos, false);
+		level.gameEvent(GameEvent.BLOCK_DESTROY, pos, GameEvent.Context.of(mob, state));
+		level.playSound(null, pos, SoundEvents.ENDERMAN_TELEPORT, SoundSource.HOSTILE, 0.6F, 1.4F);
+		enderman.setCarriedBlock(state);
+		liftedFrom = pos.immutable();
+		carryTicks = ENDERMAN_CARRY_TICKS;
+	}
+
+	/**
+	 * Sets the lifted block down at a free spot near the enderman that is no closer to the core than the
+	 * enderman is, so it doesn't wall up its own way. With nowhere to put it, it drops the block as an item.
+	 */
+	private void setDownCarriedBlock() {
+		if (!(mob instanceof Enderman enderman) || enderman.getCarriedBlock() == null) {
+			liftedFrom = null;
+			return;
+		}
+		BlockState carried = enderman.getCarriedBlock();
+		Level level = mob.level();
+		BlockPos spot = findPlaceSpot(carried);
+		if (spot != null) {
+			BlockState placed = Block.updateFromNeighbourShapes(carried, level, spot);
+			level.setBlockAndUpdate(spot, placed);
+			level.gameEvent(GameEvent.BLOCK_PLACE, spot, GameEvent.Context.of(mob, placed));
+		} else {
+			dropAsItem(carried);
+		}
+		enderman.setCarriedBlock(null);
+		liftedFrom = null;
+	}
+
+	private BlockPos findPlaceSpot(BlockState carried) {
+		Level level = mob.level();
+		BlockPos feet = mob.blockPosition();
+		Vec3 core = Vec3.atCenterOf(corePos);
+		double minDistSqr = Math.pow(Math.sqrt(mob.distanceToSqr(core)) + 1.0, 2);
+		List<BlockPos> spots = new ArrayList<>();
+		for (BlockPos pos : BlockPos.betweenClosed(feet.offset(-ENDERMAN_PLACE_RADIUS, -ENDERMAN_PLACE_HEIGHT, -ENDERMAN_PLACE_RADIUS),
+				feet.offset(ENDERMAN_PLACE_RADIUS, ENDERMAN_PLACE_HEIGHT, ENDERMAN_PLACE_RADIUS))) {
+			if (!pos.equals(liftedFrom) && Vec3.atCenterOf(pos).distanceToSqr(core) >= minDistSqr
+					&& canPlaceAt(level, pos, carried)) {
+				spots.add(pos.immutable());
+			}
+		}
+		return spots.isEmpty() ? null : spots.get(mob.getRandom().nextInt(spots.size()));
+	}
+
+	/** Same test as a vanilla enderman setting a block down: open air on a full, solid block, nobody in the way. */
+	private static boolean canPlaceAt(Level level, BlockPos pos, BlockState carried) {
+		BlockPos below = pos.below();
+		BlockState floor = level.getBlockState(below);
+		return level.getBlockState(pos).isAir()
+				&& !floor.isAir()
+				&& !floor.is(Blocks.BEDROCK)
+				&& floor.isCollisionShapeFullBlock(level, below)
+				&& carried.canSurvive(level, pos)
+				&& level.getEntities(null, AABB.unitCubeFromLowerCorner(Vec3.atLowerCornerOf(pos))).isEmpty();
+	}
+
+	private void dropAsItem(BlockState state) {
+		Block.popResource(mob.level(), mob.blockPosition(), new ItemStack(state.getBlock()));
 	}
 }
