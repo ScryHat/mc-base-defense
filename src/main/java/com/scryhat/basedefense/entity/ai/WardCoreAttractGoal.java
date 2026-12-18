@@ -96,8 +96,11 @@ public class WardCoreAttractGoal extends Goal {
 	/** Break time per point of block hardness (stone, 1.5, takes 45 ticks). */
 	private static final float BREAK_TICKS_PER_HARDNESS = 30.0F;
 	private static final int MIN_BREAK_TICKS = 10;
-	/** The mob gives up on a block if it ends up farther than this from it. */
-	private static final double BREAK_REACH_SQR = 3.0 * 3.0;
+	/**
+	 * The mob gives up on a block if its hitbox ends up farther than this from the block's centre (from the
+	 * hitbox, not the feet, so a tall enderman still reaches the block above its head).
+	 */
+	private static final double BREAK_REACH_SQR = 2.0 * 2.0;
 	private static final int BREAK_SWING_INTERVAL = 8;
 	/** After clearing the way ahead, ticks the mob gets to step into the gap before it looks for the next block. */
 	private static final int ADVANCE_TICKS = 20;
@@ -106,6 +109,11 @@ public class WardCoreAttractGoal extends Goal {
 	private static final double PATH_RANGE_MARGIN = 4.0;
 	/** Mobs with a tiny follow range still path straight to a core this close. */
 	private static final double MIN_DIRECT_RANGE = 12.0;
+	/**
+	 * A mob already pathing straight to the core keeps doing so until it is this much farther out than it
+	 * had to come in, so one working its way round a base's walls doesn't flip back to travelling in legs.
+	 */
+	private static final double PATH_RANGE_HYSTERESIS = 8.0;
 	/** Length of each leg when walking toward a far-off core. */
 	private static final int MIN_LEG_LENGTH = 6;
 	private static final int MAX_LEG_LENGTH = 16;
@@ -169,6 +177,8 @@ public class WardCoreAttractGoal extends Goal {
 	private final Mob mob;
 	private final Role role;
 	private @Nullable Vec3 waypoint;
+	/** True while the core is too far to path to and the mob walks toward it in legs. */
+	private boolean travelling = true;
 	private BlockPos corePos = BlockPos.ZERO;
 	private long luredUntil;
 	private int repathCooldown;
@@ -302,6 +312,7 @@ public class WardCoreAttractGoal extends Goal {
 		repathCooldown = 0;
 		windup = 0;
 		siegeTarget = null;
+		travelling = true;
 		resetProgress();
 	}
 
@@ -381,7 +392,8 @@ public class WardCoreAttractGoal extends Goal {
 
 		mob.getLookControl().setLookAt(x, y, z);
 
-		if (isBeyondPathRange()) {
+		travelling = isBeyondPathRange();
+		if (travelling) {
 			if (siegeTarget != null) {
 				siegeTarget = null;
 				resetProgress();
@@ -494,7 +506,8 @@ public class WardCoreAttractGoal extends Goal {
 
 	/** True when the core is too far for the mob to plan a path straight to it. */
 	private boolean isBeyondPathRange() {
-		double range = Math.max(MIN_DIRECT_RANGE, followRange() - PATH_RANGE_MARGIN);
+		double range = Math.max(MIN_DIRECT_RANGE, followRange() - PATH_RANGE_MARGIN)
+				+ (travelling ? 0.0 : PATH_RANGE_HYSTERESIS);
 		return mob.distanceToSqr(Vec3.atCenterOf(corePos)) > range * range;
 	}
 
@@ -828,7 +841,7 @@ public class WardCoreAttractGoal extends Goal {
 			return;
 		}
 		if (!canBreak(breakPos) || !canGrief()
-				|| mob.distanceToSqr(Vec3.atCenterOf(breakPos)) > BREAK_REACH_SQR) {
+				|| mob.getBoundingBox().distanceToSqr(Vec3.atCenterOf(breakPos)) > BREAK_REACH_SQR) {
 			cancelBreaking();
 			endDigging();
 			return;
