@@ -44,6 +44,7 @@ import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.core.Holder;
 import net.minecraft.world.entity.monster.illager.Pillager;
+import net.minecraft.world.entity.monster.Ravager;
 import net.minecraft.world.entity.monster.illager.Vindicator;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
@@ -102,6 +103,8 @@ import org.jspecify.annotations.Nullable;
  * build instead of digging, while their supply lasts: they put up ladders to climb a wall in their way, lay planks
  * to bridge a gap (water, lava, a drop) toward the core, and hang ladders to climb down a drop too deep to jump.
  * Vindicators chop through wood (doors included) four times as fast as other mobs dig, but are slower on stone.
+ * Ravagers are battering rams: they back off from a wall, charge it, and smash a hole as wide and tall as
+ * themselves in one blow (blocks harder than {@value #RAM_POWER} take several).
  * Witches support the others: they follow the mob nearest the core, keep back from the core, and throw splash
  * potions at the mobs it is calling (healing, or harming for the undead; fire resistance; swiftness). A witch that
  * can see the core within {@value #SUPPORT_THROW_RANGE} blocks throws at the core instead, and a direct hit knocks it out.
@@ -215,6 +218,24 @@ public class WardCoreAttractGoal extends Goal {
 	/** How many of the spots it has dug out a mob remembers, so an enderman doesn't fill its own tunnel back in. */
 	private static final int DUG_MEMORY = 64;
 
+	/** Ravagers: how far they back off from a wall for a run-up, and the most ticks they spend doing it. */
+	private static final double RAM_RUN_UP = 4.0;
+	private static final int RAM_BACK_UP_TICKS = 40;
+	/** Ravagers: speed of a charge (against walking at 1.0), and the most ticks one lasts before it is given up. */
+	private static final double RAM_CHARGE_SPEED = 2.0;
+	private static final int RAM_CHARGE_TICKS = 40;
+	/** Ravagers: ticks they stand dazed after a blow before the next. */
+	private static final int RAM_RECOVER_TICKS = 25;
+	/**
+	 * Ravagers: hardness one blow smashes through (stone, cobblestone, planks, deepslate all go at once); harder
+	 * blocks take as many blows as it takes to add up to their hardness (an iron block or door, two).
+	 */
+	private static final float RAM_POWER = 3.0F;
+	/** Ravagers: a wall this close in front of the charging mob counts as hit. */
+	private static final double RAM_CONTACT = 0.35;
+	/** Ravager entity event: head-butt animation and sound. */
+	private static final byte RAVAGER_ATTACK_EVENT = 4;
+
 	/** How a mob gets past blocks in its way. */
 	private enum Role {
 		/** Zombies and any mob without a role of its own: digs through them. */
@@ -237,6 +258,12 @@ public class WardCoreAttractGoal extends Goal {
 		 * times as fast, and get through everything else at two-thirds speed.
 		 */
 		BREACHER,
+		/**
+		 * Ravagers: battering rams. Back off from the wall in their way, charge it, and smash the whole face of it
+		 * in front of them (as wide and tall as they are) in one blow; see {@link #RAM_POWER}. Dig like a digger
+		 * only where there is no wall to ram (the floor, headroom for a step up).
+		 */
+		RAM,
 		/**
 		 * Witches: never strike the core or dig. They follow the mob nearest the core, keep back from the core
 		 * itself, and throw splash potions to help the others along (see {@link SupportThrow}), or at the core
@@ -265,6 +292,9 @@ public class WardCoreAttractGoal extends Goal {
 			}
 			if (mob instanceof Vindicator) {
 				return BREACHER;
+			}
+			if (mob instanceof Ravager) {
+				return RAM;
 			}
 			return DIGGER;
 		}
@@ -298,6 +328,16 @@ public class WardCoreAttractGoal extends Goal {
 
 	/** A potion a support mob means to throw, at which ally, and how much that ally needs it (higher first). */
 	private record SupportThrow(Mob ally, Holder<Potion> potion, int need) {
+	}
+
+	/** The parts of a ravager's ram. */
+	private enum RamPhase {
+		/** Backing away from the wall for a run-up. */
+		BACK_UP,
+		/** Running at the wall. */
+		CHARGE,
+		/** Dazed after the blow. */
+		RECOVER
 	}
 
 	/** What a builder is putting up. */
@@ -368,6 +408,12 @@ public class WardCoreAttractGoal extends Goal {
 	private int buildTicks;
 	/** Support: ticks to its next throw. */
 	private int throwCooldown;
+	/** Ravagers: where they are in a ram (null: not ramming), ticks spent on it, and where the charge is aimed. */
+	private @Nullable RamPhase ramPhase;
+	private int ramTicks;
+	private Vec3 ramFrom = Vec3.ZERO;
+	/** Ravagers: blows so far (in hardness) against blocks too hard to smash in one. */
+	private final Map<BlockPos, Float> ramDamage = new HashMap<>();
 	/** Where the mob has recently taken a ramp from, and when (game time). */
 	private final Map<BlockPos, Long> rampsTaken = new HashMap<>();
 	/**
@@ -482,6 +528,8 @@ public class WardCoreAttractGoal extends Goal {
 		windup = 0;
 		cancelBreaking();
 		cancelBuilding();
+		cancelRam();
+		ramDamage.clear();
 		endDigging();
 		if (liftedFrom != null) {
 			setDownCarriedBlock();
@@ -528,6 +576,7 @@ public class WardCoreAttractGoal extends Goal {
 		if (inReach()) {
 			cancelBreaking();
 			cancelBuilding();
+			cancelRam();
 			endDigging();
 			mob.getLookControl().setLookAt(x, y, z);
 			mob.getNavigation().stop();
@@ -541,6 +590,9 @@ public class WardCoreAttractGoal extends Goal {
 			if (++windup >= ATTACK_WINDUP) {
 				WardCoreDebug.log("{} struck Ward Core {}", WardCoreDebug.describe(mob), WardCoreDebug.describe(corePos));
 				mob.swingForAttack(InteractionHand.MAIN_HAND);
+				if (role == Role.RAM) {
+					mob.level().broadcastEntityEvent(mob, RAVAGER_ATTACK_EVENT);
+				}
 				core.onStruck();
 			}
 			return;
@@ -577,6 +629,10 @@ public class WardCoreAttractGoal extends Goal {
 			tickBuilding();
 			return;
 		}
+		if (ramPhase != null) {
+			tickRam();
+			return;
+		}
 		if (advanceTicks > 0) {
 			tickAdvance();
 			return;
@@ -604,6 +660,17 @@ public class WardCoreAttractGoal extends Goal {
 			boolean onFullPath = isFollowingFullPath();
 			BlockPos obstacle = null;
 			Direction step;
+			if (role == Role.RAM) {
+				Direction ram = findRamDirection();
+				if (ram != null) {
+					WardCoreDebug.log("{} started ramming toward Ward Core {} (full path: {})", WardCoreDebug.describe(mob),
+							WardCoreDebug.describe(corePos), onFullPath);
+					digging = true;
+					dugFromFullPath = onFullPath;
+					startRam(ram);
+					return;
+				}
+			}
 			if (role == Role.BUILDER) {
 				// Builders take a free step first, then build, and dig only where they can't build.
 				step = findRampStep();
@@ -1277,6 +1344,13 @@ public class WardCoreAttractGoal extends Goal {
 	 * (builders) something to build. With none, it goes back to walking.
 	 */
 	private void continueOn() {
+		if (role == Role.RAM) {
+			Direction ram = findRamDirection();
+			if (ram != null) {
+				startRam(ram);
+				return;
+			}
+		}
 		if (role == Role.BUILDER) {
 			Direction step = findRampStep();
 			if (step != null) {
@@ -1444,6 +1518,184 @@ public class WardCoreAttractGoal extends Goal {
 			breakPos = null;
 		}
 		breakTicks = 0;
+	}
+
+	// --- Ravagers ramming walls ----------------------------------------------------------------------
+
+	/**
+	 * Ravagers: the way toward the core (main axis first) with a wall in front of the mob it could smash
+	 * through, or null if there is none.
+	 */
+	private @Nullable Direction findRamDirection() {
+		if (!canGrief()) {
+			return null;
+		}
+		for (Direction dir : directionsToCore(mob.blockPosition())) {
+			for (BlockPos pos : ramFace(dir)) {
+				if (canBreak(pos)) {
+					return dir;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The face of wall a ravager rams going {@code dir}: the layer of blocks just past the front of its hitbox,
+	 * three wide (its width, rounded up either side of its middle) and as tall as it is. When the core is
+	 * higher it rams one block up, leaving the bottom row as a step to climb.
+	 */
+	private List<BlockPos> ramFace(Direction dir) {
+		AABB box = mob.getBoundingBox();
+		int plane = switch (dir) {
+			case EAST -> Mth.ceil(box.maxX - 1.0E-3);
+			case WEST -> Mth.floor(box.minX + 1.0E-3) - 1;
+			case SOUTH -> Mth.ceil(box.maxZ - 1.0E-3);
+			default -> Mth.floor(box.minZ + 1.0E-3) - 1;
+		};
+		BlockPos feet = mob.blockPosition();
+		boolean alongX = dir.getAxis() == Direction.Axis.X;
+		int middle = alongX ? feet.getZ() : feet.getX();
+		int bottom = feet.getY() + (dyToCore(feet) > 0 ? 1 : 0);
+		int height = mobHeight();
+		List<BlockPos> face = new ArrayList<>(3 * height);
+		for (int y = bottom; y < bottom + height; y++) {
+			for (int side = middle - 1; side <= middle + 1; side++) {
+				face.add(alongX ? new BlockPos(plane, y, side) : new BlockPos(side, y, plane));
+			}
+		}
+		return face;
+	}
+
+	/** Starts a ram at the wall {@code dir} of the mob: it backs off for a run-up first. */
+	private void startRam(Direction dir) {
+		digFeet = mob.blockPosition();
+		digDir = dir;
+		ramPhase = RamPhase.BACK_UP;
+		ramTicks = 0;
+		ramFrom = mob.position();
+		Vec3 back = ramFrom.add(-dir.getStepX() * RAM_RUN_UP, 0.0, -dir.getStepZ() * RAM_RUN_UP);
+		if (!mob.getNavigation().moveTo(back.x, back.y, back.z, SPEED)) {
+			mob.getNavigation().stop();
+			mob.getMoveControl().setWantedPosition(back.x, back.y, back.z, SPEED);
+		}
+	}
+
+	/**
+	 * Backs off (until it has its run-up, can go no farther, or runs out of time), roars and charges, smashes
+	 * the wall when it hits it, then stands dazed a moment before ramming again or going on through the hole.
+	 */
+	private void tickRam() {
+		Direction dir = digDir;
+		RamPhase phase = ramPhase;
+		if (dir == null || phase == null || !canGrief()) {
+			cancelRam();
+			endDigging();
+			return;
+		}
+		ramTicks++;
+		// Aim past the wall, so the charge keeps pushing until it hits.
+		Vec3 aim = ramFrom.add(dir.getStepX() * RAM_RUN_UP, 0.0, dir.getStepZ() * RAM_RUN_UP);
+		mob.getLookControl().setLookAt(aim.x, mob.getEyeY(), aim.z);
+		switch (phase) {
+			case BACK_UP -> {
+				boolean backedOff = horizontalDistance(mob.position(), ramFrom) >= RAM_RUN_UP - 0.5;
+				boolean cantBackOff = ramTicks > 5 && mob.getNavigation().isDone() && !backedOff;
+				if (backedOff || cantBackOff || ramTicks >= RAM_BACK_UP_TICKS) {
+					mob.getNavigation().stop();
+					ramPhase = RamPhase.CHARGE;
+					ramTicks = 0;
+					mob.level().playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.RAVAGER_ROAR,
+							SoundSource.HOSTILE, 1.0F, 1.0F);
+					WardCoreDebug.log("{} charging {} ({} block run-up)", WardCoreDebug.describe(mob), dir,
+							String.format("%.1f", horizontalDistance(mob.position(), ramFrom)));
+				}
+			}
+			case CHARGE -> {
+				if (hitsWall(dir)) {
+					smash(dir);
+					mob.getNavigation().stop();
+					ramPhase = RamPhase.RECOVER;
+					ramTicks = 0;
+				} else if (ramTicks >= RAM_CHARGE_TICKS) {
+					WardCoreDebug.log("{} charged {} but hit nothing", WardCoreDebug.describe(mob), dir);
+					cancelRam();
+					endDigging();
+				} else {
+					mob.getMoveControl().setWantedPosition(aim.x, mob.getY(), aim.z, RAM_CHARGE_SPEED);
+				}
+			}
+			case RECOVER -> {
+				mob.getNavigation().stop();
+				if (ramTicks >= RAM_RECOVER_TICKS) {
+					ramPhase = null;
+					ramTicks = 0;
+					// Ram again if there is still wall in front; otherwise on through the hole.
+					continueOn();
+				}
+			}
+		}
+	}
+
+	/** True when the charging mob has reached the wall in front of it. */
+	private boolean hitsWall(Direction dir) {
+		AABB reach = mob.getBoundingBox().expandTowards(dir.getStepX() * RAM_CONTACT, 0.0, dir.getStepZ() * RAM_CONTACT);
+		for (BlockPos pos : ramFace(dir)) {
+			if (isSolid(pos) && (mob.horizontalCollision || reach.intersects(new AABB(pos)))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The blow: every block in the face in front of the mob that it could break takes {@link #RAM_POWER} of
+	 * damage, and those whose damage now adds up to their hardness break (most at the first blow).
+	 */
+	private void smash(Direction dir) {
+		Level level = mob.level();
+		level.broadcastEntityEvent(mob, RAVAGER_ATTACK_EVENT);
+		if (ramDamage.size() > DUG_MEMORY) {
+			ramDamage.clear();
+		}
+		int broken = 0;
+		int cracked = 0;
+		for (BlockPos pos : ramFace(dir)) {
+			if (!canBreak(pos)) {
+				continue;
+			}
+			BlockState state = level.getBlockState(pos);
+			float hardness = state.getDestroySpeed(level, pos);
+			float damage = ramDamage.merge(pos, RAM_POWER, Float::sum);
+			if (damage >= hardness) {
+				ramDamage.remove(pos);
+				level.destroyBlockProgress(crackId(pos), pos, -1);
+				level.destroyBlock(pos, true, mob);
+				rememberDug(pos);
+				broken++;
+			} else {
+				level.destroyBlockProgress(crackId(pos), pos, Math.clamp((int) (damage / hardness * 10.0F), 0, 9));
+				BlockSoundSet sounds = state.getSounds(level);
+				sounds.hitSound().ifPresent(hit -> level.playSound(null, pos.getX() + 0.5, pos.getY() + 0.5,
+						pos.getZ() + 0.5, hit, SoundSource.HOSTILE, sounds.volume(), sounds.pitch() * 0.5F));
+				cracked++;
+			}
+		}
+		WardCoreDebug.log("{} rammed the wall {}: {} broken, {} cracked", WardCoreDebug.describe(mob), dir, broken,
+				cracked);
+	}
+
+	/** A crack id of its own for each block a ravager cracks (negative, so it is never an entity's). */
+	private int crackId(BlockPos pos) {
+		return Objects.hash(mob.getId(), pos) | Integer.MIN_VALUE;
+	}
+
+	private void cancelRam() {
+		if (ramPhase != null) {
+			ramPhase = null;
+			mob.getNavigation().stop();
+		}
+		ramTicks = 0;
 	}
 
 	// --- Witches backing the others up ---------------------------------------------------------------

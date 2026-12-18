@@ -51,7 +51,8 @@ public record WaveSettings(
 			new MobEntry(EntityTypes.PILLAGER, 3, 6),
 			new MobEntry(EntityTypes.WITCH, 2, 7),
 			new MobEntry(EntityTypes.CREEPER, 3, 8),
-			new MobEntry(EntityTypes.ENDERMAN, 2, 12)));
+			new MobEntry(EntityTypes.ENDERMAN, 2, 12),
+			new MobEntry(EntityTypes.RAVAGER, 1, 15)));
 
 	public static final Identifier FILE = BaseDefense.id("ward_core/waves.json");
 
