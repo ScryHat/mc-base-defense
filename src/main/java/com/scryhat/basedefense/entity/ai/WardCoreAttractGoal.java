@@ -35,6 +35,14 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enderman;
+import net.minecraft.world.entity.monster.RangedAttackMob;
+import net.minecraft.world.entity.monster.Witch;
+import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownSplashPotion;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.item.alchemy.Potion;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.core.Holder;
 import net.minecraft.world.entity.monster.illager.Pillager;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
@@ -92,6 +100,8 @@ import org.jspecify.annotations.Nullable;
  * ones) and set them down nearby, and skeletons hunt players from twice as far but dig at half speed. Pillagers
  * build instead of digging, while their supply lasts: they put up ladders to climb a wall in their way, lay planks
  * to bridge a gap (water, lava, a drop) toward the core, and hang ladders to climb down a drop too deep to jump.
+ * Witches support the others instead of attacking: they follow the mob nearest the core, keep back from the core,
+ * and throw splash potions at the mobs it is calling (healing, or harming for the undead; fire resistance; swiftness).
  *
  * <p>Once a mob starts digging it keeps going: each block in its way comes straight after the last, the
  * mob stepping forward as the way opens, until nothing is left in its way or it finds a full path to the
@@ -215,9 +225,17 @@ public class WardCoreAttractGoal extends Goal {
 		 * Pillagers: put up ladders to climb walls and lay planks to bridge gaps, from the supply they carry
 		 * ({@link BuilderSupply}). They dig only where they can't build, or once they run out.
 		 */
-		BUILDER;
+		BUILDER,
+		/**
+		 * Witches: never strike the core or dig. They follow the mob nearest the core, keep back from the core
+		 * itself, and throw splash potions to help the others along (see {@link SupportThrow}).
+		 */
+		SUPPORT;
 
 		static Role of(Mob mob) {
+			if (mob instanceof Witch) {
+				return SUPPORT;
+			}
 			if (mob instanceof Creeper) {
 				return SAPPER;
 			}
@@ -244,6 +262,28 @@ public class WardCoreAttractGoal extends Goal {
 	/** Builders: time allowed per block climbed, on top of placing each block, before giving a build up. */
 	private static final int CLIMB_TICKS_PER_BLOCK = 10;
 	private static final int BUILD_TIMEOUT = 60;
+
+	/** Support: farthest it throws a potion (a vanilla witch's attack range). */
+	private static final double SUPPORT_THROW_RANGE = 10.0;
+	/** Support: closest an ally can be for a throw (any nearer and the bottle would break at its own feet). */
+	private static final double SUPPORT_MIN_THROW = 1.5;
+	/** Support: ticks between throws (a vanilla witch's attack interval). */
+	private static final int SUPPORT_THROW_INTERVAL = 60;
+	/** Support: stops following the mob it is backing once this close to it. */
+	private static final double SUPPORT_FOLLOW_DISTANCE = 6.0;
+	/** Support: never walks closer to the core than this. */
+	private static final double SUPPORT_STANDOFF = 8.0;
+	/** Support: an ally missing this much health gets healed (a splash of healing restores 4). */
+	private static final float SUPPORT_HEAL_MISSING = 4.0F;
+	/**
+	 * Support: an undead ally is healed with harming, which hurts anyone else it splashes; not thrown if the
+	 * thrower or a living ally is this close to the target (a splash reaches 4 blocks).
+	 */
+	private static final double SUPPORT_HARMING_CLEARANCE = 4.5;
+
+	/** A potion a support mob means to throw, at which ally, and how much that ally needs it (higher first). */
+	private record SupportThrow(Mob ally, Holder<Potion> potion, int need) {
+	}
 
 	/** What a builder is putting up. */
 	private enum BuildKind {
@@ -308,6 +348,8 @@ public class WardCoreAttractGoal extends Goal {
 	private BlockPos buildGoal = BlockPos.ZERO;
 	private int placeCooldown;
 	private int buildTicks;
+	/** Support: ticks to its next throw. */
+	private int throwCooldown;
 	/** Where the mob has recently taken a ramp from, and when (game time). */
 	private final Map<BlockPos, Long> rampsTaken = new HashMap<>();
 	/**
@@ -456,6 +498,10 @@ public class WardCoreAttractGoal extends Goal {
 		}
 		if (liftedFrom != null && --carryTicks <= 0) {
 			setDownCarriedBlock();
+		}
+		if (role == Role.SUPPORT) {
+			tickSupport();
+			return;
 		}
 		double x = corePos.getX() + 0.5;
 		double y = corePos.getY() + 0.5;
@@ -1377,6 +1423,159 @@ public class WardCoreAttractGoal extends Goal {
 			breakPos = null;
 		}
 		breakTicks = 0;
+	}
+
+	// --- Witches backing the others up ---------------------------------------------------------------
+
+	/**
+	 * Support mobs: throws a potion at an ally that needs one, and keeps up with the ally nearest the core
+	 * (stopping {@link #SUPPORT_FOLLOW_DISTANCE} short of it, and never closer than {@link #SUPPORT_STANDOFF}
+	 * to the core). With no ally in range it heads for the core, the same as any mob, and waits at the
+	 * standoff. It never digs, builds or strikes the core.
+	 */
+	private void tickSupport() {
+		if (throwCooldown > 0) {
+			throwCooldown--;
+		}
+		boolean drinking = mob instanceof Witch witch && witch.isDrinkingPotion();
+		if (throwCooldown <= 0 && !drinking) {
+			SupportThrow pick = pickSupportThrow();
+			if (pick != null) {
+				throwPotion(pick);
+				throwCooldown = SUPPORT_THROW_INTERVAL;
+			} else {
+				// Nobody needs anything: look again shortly rather than every tick.
+				throwCooldown = REPATH_INTERVAL;
+			}
+		}
+
+		Vec3 core = Vec3.atCenterOf(corePos);
+		boolean atStandoff = mob.distanceToSqr(core) < SUPPORT_STANDOFF * SUPPORT_STANDOFF;
+		Mob front = frontAlly();
+		if (front != null) {
+			travelling = false;
+			waypoint = null;
+			mob.getLookControl().setLookAt(front);
+			if (atStandoff || mob.distanceToSqr(front) < SUPPORT_FOLLOW_DISTANCE * SUPPORT_FOLLOW_DISTANCE) {
+				mob.getNavigation().stop();
+			} else if (--repathCooldown <= 0) {
+				repathCooldown = adjustedTickDelay(REPATH_INTERVAL);
+				mob.getNavigation().moveTo(front, SPEED);
+			}
+			return;
+		}
+
+		travelling = isBeyondPathRange();
+		if (travelling) {
+			tickTravel();
+			return;
+		}
+		waypoint = null;
+		mob.getLookControl().setLookAt(core.x, core.y, core.z);
+		if (atStandoff) {
+			mob.getNavigation().stop();
+		} else if (--repathCooldown <= 0) {
+			repathCooldown = adjustedTickDelay(REPATH_INTERVAL);
+			mob.getNavigation().moveTo(core.x, corePos.getY(), core.z, SPEED);
+		}
+	}
+
+	/** True when {@code other} is another mob this core is calling right now. */
+	private boolean isAlly(Mob other) {
+		if (other == mob || !other.isAlive()) {
+			return false;
+		}
+		WardCoreAttractGoal goal = find(other);
+		return goal != null && goal.corePos.equals(corePos) && other.level().getGameTime() <= goal.luredUntil;
+	}
+
+	/** The ally (other than a support mob) within the mob's follow range that is nearest the core; null if none. */
+	private @Nullable Mob frontAlly() {
+		Vec3 core = Vec3.atCenterOf(corePos);
+		Mob front = null;
+		double frontDistSqr = Double.MAX_VALUE;
+		for (Mob ally : mob.level().getEntitiesOfClass(Mob.class, mob.getBoundingBox().inflate(followRange()), this::isAlly)) {
+			if (Role.of(ally) == Role.SUPPORT) {
+				continue;
+			}
+			double distSqr = ally.distanceToSqr(core);
+			if (distSqr < frontDistSqr) {
+				front = ally;
+				frontDistSqr = distSqr;
+			}
+		}
+		return front;
+	}
+
+	/**
+	 * The most needed throw at an ally the mob can see within range: healing for a hurt one first, then fire
+	 * resistance for a burning one, then swiftness for one without it. Ties go to the ally nearest the core.
+	 */
+	private @Nullable SupportThrow pickSupportThrow() {
+		Vec3 core = Vec3.atCenterOf(corePos);
+		SupportThrow best = null;
+		for (Mob ally : mob.level().getEntitiesOfClass(Mob.class, mob.getBoundingBox().inflate(SUPPORT_THROW_RANGE),
+				this::isAlly)) {
+			double dist = mob.distanceTo(ally);
+			if (dist < SUPPORT_MIN_THROW || dist > SUPPORT_THROW_RANGE || !mob.getSensing().hasLineOfSight(ally)) {
+				continue;
+			}
+			SupportThrow need = supportNeed(ally);
+			if (need != null && (best == null || need.need() > best.need()
+					|| (need.need() == best.need() && ally.distanceToSqr(core) < best.ally().distanceToSqr(core)))) {
+				best = need;
+			}
+		}
+		return best;
+	}
+
+	/** What {@code ally} most needs thrown at it, if anything. */
+	private @Nullable SupportThrow supportNeed(Mob ally) {
+		if (ally.getMaxHealth() - ally.getHealth() >= SUPPORT_HEAL_MISSING) {
+			// Harming heals the undead (and healing hurts them).
+			if (!ally.isInvertedHealAndHarm()) {
+				return new SupportThrow(ally, Potions.HEALING, 3);
+			}
+			if (harmingIsSafe(ally)) {
+				return new SupportThrow(ally, Potions.HARMING, 3);
+			}
+		}
+		if (ally.isOnFire() && !ally.hasEffect(MobEffects.FIRE_RESISTANCE)) {
+			return new SupportThrow(ally, Potions.FIRE_RESISTANCE, 2);
+		}
+		if (!ally.hasEffect(MobEffects.SPEED)) {
+			return new SupportThrow(ally, Potions.SWIFTNESS, 1);
+		}
+		return null;
+	}
+
+	/** True when a splash of harming on {@code target} would hurt neither this mob nor a living (not undead) ally. */
+	private boolean harmingIsSafe(Mob target) {
+		AABB splash = target.getBoundingBox().inflate(SUPPORT_HARMING_CLEARANCE, 2.5, SUPPORT_HARMING_CLEARANCE);
+		return mob.level().getEntitiesOfClass(Mob.class, splash,
+				other -> !other.isInvertedHealAndHarm() && (other == mob || isAlly(other))).isEmpty();
+	}
+
+	/** Lobs a splash potion at the ally, leading it the way a vanilla witch leads its target. */
+	private void throwPotion(SupportThrow pick) {
+		Mob ally = pick.ally();
+		ServerLevel level = getServerLevel(mob);
+		Vec3 motion = ally.getDeltaMovement();
+		double dx = ally.getX() + motion.x - mob.getX();
+		double dy = ally.getEyeY() - 1.1 - mob.getY();
+		double dz = ally.getZ() + motion.z - mob.getZ();
+		double flat = Math.sqrt(dx * dx + dz * dz);
+		float uncertainty = mob instanceof RangedAttackMob ranged ? ranged.rangedAttackUncertainty(level) : 8.0F;
+		mob.getLookControl().setLookAt(ally);
+		Projectile.spawnProjectileUsingShoot(ThrownSplashPotion::new, level,
+				PotionContents.createItemStack(Items.SPLASH_POTION, pick.potion()), mob, dx, dy + flat * 0.2, dz,
+				flat <= 2.0 ? 0.45F : 0.75F, uncertainty);
+		if (!mob.isSilent()) {
+			level.playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.WITCH_THROW, mob.getSoundSource(), 1.0F,
+					0.8F + mob.getRandom().nextFloat() * 0.4F);
+		}
+		WardCoreDebug.log("{} threw {} at {}", WardCoreDebug.describe(mob), pick.potion().getRegisteredName(),
+				WardCoreDebug.describe(ally));
 	}
 
 	// --- Pillagers building --------------------------------------------------------------------------

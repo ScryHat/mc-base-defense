@@ -48,6 +48,7 @@ public record WaveSettings(
 			new MobEntry(EntityTypes.SKELETON, 6, 3),
 			new MobEntry(EntityTypes.SPIDER, 5, 5),
 			new MobEntry(EntityTypes.PILLAGER, 3, 6),
+			new MobEntry(EntityTypes.WITCH, 2, 7),
 			new MobEntry(EntityTypes.CREEPER, 3, 8),
 			new MobEntry(EntityTypes.ENDERMAN, 2, 12)));
 
