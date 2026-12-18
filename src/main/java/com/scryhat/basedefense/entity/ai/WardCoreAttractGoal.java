@@ -45,6 +45,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -69,6 +70,11 @@ import org.jspecify.annotations.Nullable;
  * <p>Once a mob starts digging it keeps going: each block in its way comes straight after the last, the
  * mob stepping forward as the way opens, until nothing is left in its way or it finds a full path to the
  * core (it rechecks every so often while it digs).
+ *
+ * <p>When the core is walled off, the mobs spread out around the walls instead of all crowding the spot
+ * nearest the core (the middle of each side of a square base): each takes its own bearing around the core,
+ * away from the ones other mobs have taken, and goes for the walls there. A mob that finds nothing it can get
+ * through where it stands (a wall it can't break, or other mobs in its way) tries another bearing.
  */
 public class WardCoreAttractGoal extends Goal {
 	/** A lure lasts this long without being refreshed by the core. */
@@ -105,6 +111,17 @@ public class WardCoreAttractGoal extends Goal {
 	private static final int MAX_LEG_LENGTH = 16;
 	private static final int WAYPOINT_VERTICAL_RANGE = 7;
 	private static final double WAYPOINT_ARRIVED_SQR = 2.0 * 2.0;
+
+	/** While the core is walled off, the mob rechecks for a way straight to it every this many repaths. */
+	private static final int SIEGE_RECHECK_REPATHS = 4;
+	/** A mob takes a bearing around the core at most this far (radians) to either side of where it is. */
+	private static final double SIEGE_SPREAD = Math.toRadians(100.0);
+	/** Trying another bearing, a mob turns at least this far (radians) from the last. */
+	private static final double SIEGE_MIN_TURN = Math.toRadians(30.0);
+	/** Bearings tried when picking one; the one farthest from other mobs' bearings wins. */
+	private static final int SIEGE_CANDIDATES = 8;
+	/** Other mobs this much farther from the core than the walls still count when spreading out. */
+	private static final double SIEGE_NEIGHBOUR_MARGIN = 12.0;
 
 	/** Skeletons dig this many times slower than other mobs. */
 	private static final float SKELETON_BREAK_MULTIPLIER = 2.0F;
@@ -178,6 +195,15 @@ public class WardCoreAttractGoal extends Goal {
 	private @Nullable BlockPos liftedFrom;
 	private int carryTicks;
 	/**
+	 * While the core is walled off: the point the mob heads for, on its own bearing ({@link #siegeBearing},
+	 * radians) around the core, {@link #siegeRadius} from it (about where the walls are). Its path ends at
+	 * the walls nearest that point. Null when the mob has a way straight to the core.
+	 */
+	private @Nullable Vec3 siegeTarget;
+	private double siegeBearing;
+	private double siegeRadius;
+	private int siegeRecheck;
+	/**
 	 * Debug mode: the blockages this mob has already reported (the blocking block, or {@link #NOTHING_SOLID}),
 	 * so it reports each one once however often it shuffles between them.
 	 */
@@ -201,19 +227,23 @@ public class WardCoreAttractGoal extends Goal {
 
 	/** Calls {@code mob} toward the core at {@code pos}, adding this goal to it the first time. */
 	public static void lure(Mob mob, BlockPos pos) {
-		GoalSelector selector = ((MobAccessor) mob).basedefense$getGoalSelector();
-		WardCoreAttractGoal goal = null;
-		for (WrappedGoal wrapped : selector.getAvailableGoals()) {
-			if (wrapped.getGoal() instanceof WardCoreAttractGoal existing) {
-				goal = existing;
-				break;
-			}
-		}
+		WardCoreAttractGoal goal = find(mob);
 		if (goal == null) {
 			goal = new WardCoreAttractGoal(mob);
-			selector.addGoal(0, goal);
+			((MobAccessor) mob).basedefense$getGoalSelector().addGoal(0, goal);
 		}
 		goal.setCore(pos);
+	}
+
+	/** The goal a core has given {@code mob}, if it has one. */
+	private static @Nullable WardCoreAttractGoal find(Mob mob) {
+		GoalSelector selector = ((MobAccessor) mob).basedefense$getGoalSelector();
+		for (WrappedGoal wrapped : selector.getAvailableGoals()) {
+			if (wrapped.getGoal() instanceof WardCoreAttractGoal existing) {
+				return existing;
+			}
+		}
+		return null;
 	}
 
 	private void setCore(BlockPos pos) {
@@ -271,6 +301,7 @@ public class WardCoreAttractGoal extends Goal {
 	public void start() {
 		repathCooldown = 0;
 		windup = 0;
+		siegeTarget = null;
 		resetProgress();
 	}
 
@@ -278,6 +309,7 @@ public class WardCoreAttractGoal extends Goal {
 	public void stop() {
 		mob.getNavigation().stop();
 		waypoint = null;
+		siegeTarget = null;
 		windup = 0;
 		cancelBreaking();
 		endDigging();
@@ -350,6 +382,10 @@ public class WardCoreAttractGoal extends Goal {
 		mob.getLookControl().setLookAt(x, y, z);
 
 		if (isBeyondPathRange()) {
+			if (siegeTarget != null) {
+				siegeTarget = null;
+				resetProgress();
+			}
 			tickTravel();
 			return;
 		}
@@ -357,7 +393,7 @@ public class WardCoreAttractGoal extends Goal {
 
 		if (--repathCooldown <= 0) {
 			repathCooldown = adjustedTickDelay(REPATH_INTERVAL);
-			mob.getNavigation().moveTo(x, corePos.getY(), z, SPEED);
+			approachCore();
 		}
 
 		if (isStuck()) {
@@ -366,6 +402,10 @@ public class WardCoreAttractGoal extends Goal {
 			if (obstacle == null) {
 				if (WardCoreDebug.enabled()) {
 					logBlocked();
+				}
+				if (siegeTarget != null) {
+					// Nothing to get through here (or others in the way): try somewhere else along the walls.
+					turnSiegeBearing();
 				}
 				resetProgress();
 			} else if (mob instanceof Creeper creeper) {
@@ -498,16 +538,138 @@ public class WardCoreAttractGoal extends Goal {
 		return here.add(flat.normalize().scale(leg));
 	}
 
+	// --- Spreading out around a walled-off core ------------------------------------------------------
+
+	/**
+	 * Paths toward the core. With no way straight to it, the mob heads for the walls on its own bearing
+	 * instead of the spot nearest the core, which every other mob would be crowding too.
+	 */
+	private void approachCore() {
+		double x = corePos.getX() + 0.5;
+		double z = corePos.getZ() + 0.5;
+		if (siegeTarget == null || --siegeRecheck <= 0) {
+			siegeRecheck = SIEGE_RECHECK_REPATHS;
+			Path direct = mob.getNavigation().createPath(x, corePos.getY(), z, 1);
+			if (direct == null || direct.canReach()) {
+				if (siegeTarget != null) {
+					WardCoreDebug.log("{} found a way to Ward Core {}", WardCoreDebug.describe(mob),
+							WardCoreDebug.describe(corePos));
+					siegeTarget = null;
+					resetProgress();
+				}
+				if (direct != null) {
+					mob.getNavigation().moveTo(direct, SPEED);
+				} else {
+					mob.getNavigation().moveTo(x, corePos.getY(), z, SPEED);
+				}
+				return;
+			}
+			if (siegeTarget == null) {
+				startSiege(direct);
+			}
+		}
+		Vec3 target = Objects.requireNonNull(siegeTarget);
+		mob.getNavigation().moveTo(target.x, target.y, target.z, SPEED);
+	}
+
+	/**
+	 * The core is walled off: {@code partial} ends at the closest the mob can get, which says roughly how far
+	 * out the walls are. The mob picks its bearing around the core near the side it is on.
+	 */
+	private void startSiege(Path partial) {
+		Node end = partial.getEndNode();
+		Vec3 core = Vec3.atCenterOf(corePos);
+		Vec3 from = end != null ? Vec3.atCenterOf(end.asBlockPos()) : mob.position();
+		siegeRadius = Math.max(1.5, horizontalDistance(from, core));
+		siegeBearing = pickSiegeBearing(bearingOf(mob.position()), Double.NaN);
+		setSiegeTarget();
+		WardCoreDebug.log("{} found Ward Core {} walled off; spreading out to bearing {}", WardCoreDebug.describe(mob),
+				WardCoreDebug.describe(corePos), Math.round(Math.toDegrees(siegeBearing)));
+	}
+
+	/** Nothing to get through where the mob is: it moves round to another bearing. */
+	private void turnSiegeBearing() {
+		// Not logged: a mob that can't get through anywhere keeps doing this (logBlocked reports why, once).
+		siegeBearing = pickSiegeBearing(bearingOf(mob.position()), siegeBearing);
+		setSiegeTarget();
+	}
+
+	private void setSiegeTarget() {
+		siegeTarget = new Vec3(corePos.getX() + 0.5 + Math.cos(siegeBearing) * siegeRadius, corePos.getY(),
+				corePos.getZ() + 0.5 + Math.sin(siegeBearing) * siegeRadius);
+		repathCooldown = 0;
+		resetProgress();
+	}
+
+	/**
+	 * Picks a bearing within {@link #SIEGE_SPREAD} of {@code around}, as far as it can from the bearings other
+	 * mobs besieging this core have taken (and at least {@link #SIEGE_MIN_TURN} from {@code avoid}, unless NaN).
+	 */
+	private double pickSiegeBearing(double around, double avoid) {
+		List<Double> taken = otherSiegeBearings();
+		double best = around + (mob.getRandom().nextBoolean() ? SIEGE_SPREAD : -SIEGE_SPREAD);
+		double bestScore = -1.0;
+		for (int i = 0; i < SIEGE_CANDIDATES; i++) {
+			double bearing = around + (mob.getRandom().nextDouble() * 2.0 - 1.0) * SIEGE_SPREAD;
+			if (!Double.isNaN(avoid) && angleBetween(bearing, avoid) < SIEGE_MIN_TURN) {
+				continue;
+			}
+			double score = Math.PI;
+			for (double other : taken) {
+				score = Math.min(score, angleBetween(bearing, other));
+			}
+			if (score > bestScore) {
+				bestScore = score;
+				best = bearing;
+			}
+		}
+		return best;
+	}
+
+	private List<Double> otherSiegeBearings() {
+		double reach = siegeRadius + SIEGE_NEIGHBOUR_MARGIN;
+		AABB area = new AABB(corePos).inflate(reach, SIEGE_NEIGHBOUR_MARGIN, reach);
+		List<Double> bearings = new ArrayList<>();
+		for (Mob other : mob.level().getEntitiesOfClass(Mob.class, area, other -> other != mob)) {
+			WardCoreAttractGoal goal = find(other);
+			if (goal != null && goal.siegeTarget != null && goal.corePos.equals(corePos)) {
+				bearings.add(goal.siegeBearing);
+			}
+		}
+		return bearings;
+	}
+
+	/** Bearing (radians) of {@code pos} seen from the core. */
+	private double bearingOf(Vec3 pos) {
+		return Math.atan2(pos.z - (corePos.getZ() + 0.5), pos.x - (corePos.getX() + 0.5));
+	}
+
+	private static double angleBetween(double a, double b) {
+		return Math.abs(Math.IEEEremainder(a - b, 2.0 * Math.PI));
+	}
+
+	private static double horizontalDistance(Vec3 a, Vec3 b) {
+		return Math.sqrt(Mth.square(a.x - b.x) + Mth.square(a.z - b.z));
+	}
+
 	// --- Getting stuck -------------------------------------------------------------------------------
 
+	/** Where the mob is trying to get: its spot along the walls while it spreads out, otherwise the core. */
+	private Vec3 progressTarget() {
+		return siegeTarget != null ? siegeTarget : Vec3.atCenterOf(corePos);
+	}
+
 	private void resetProgress() {
-		bestDistSqr = mob.distanceToSqr(Vec3.atCenterOf(corePos));
+		bestDistSqr = mob.distanceToSqr(progressTarget());
 		noProgressTicks = 0;
 	}
 
-	/** Counts ticks the mob has not got any closer to the core; enough of them in a row means it is stuck. */
+	/**
+	 * Counts ticks the mob has not got any closer to where it is going (the core, or its spot along the
+	 * walls); enough of them in a row means it is stuck.
+	 */
 	private boolean isStuck() {
-		double distSqr = mob.distanceToSqr(Vec3.atCenterOf(corePos));
+		double distSqr = mob.distanceToSqr(progressTarget());
 		if (distSqr < bestDistSqr - PROGRESS_EPSILON_SQR) {
 			bestDistSqr = distSqr;
 			noProgressTicks = 0;
@@ -517,7 +679,11 @@ public class WardCoreAttractGoal extends Goal {
 		return noProgressTicks >= (isFollowingFullPath() ? STUCK_TICKS_ON_PATH : STUCK_TICKS);
 	}
 
+	/** True while the mob is following a path that reaches the core itself. */
 	private boolean isFollowingFullPath() {
+		if (siegeTarget != null) {
+			return false;
+		}
 		Path path = mob.getNavigation().getPath();
 		return path != null && path.canReach() && !mob.getNavigation().isDone();
 	}
@@ -796,6 +962,8 @@ public class WardCoreAttractGoal extends Goal {
 		advanceTicks = 0;
 		resetProgress();
 		repathCooldown = 0;
+		// The way may be open now: check for a way straight to the core on the next repath.
+		siegeRecheck = 0;
 	}
 
 	private void rememberDug(BlockPos pos) {
