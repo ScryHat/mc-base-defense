@@ -100,8 +100,9 @@ import org.jspecify.annotations.Nullable;
  * ones) and set them down nearby, and skeletons hunt players from twice as far but dig at half speed. Pillagers
  * build instead of digging, while their supply lasts: they put up ladders to climb a wall in their way, lay planks
  * to bridge a gap (water, lava, a drop) toward the core, and hang ladders to climb down a drop too deep to jump.
- * Witches support the others instead of attacking: they follow the mob nearest the core, keep back from the core,
- * and throw splash potions at the mobs it is calling (healing, or harming for the undead; fire resistance; swiftness).
+ * Witches support the others: they follow the mob nearest the core, keep back from the core, and throw splash
+ * potions at the mobs it is calling (healing, or harming for the undead; fire resistance; swiftness). A witch that
+ * can see the core within {@value #SUPPORT_THROW_RANGE} blocks throws at the core instead, and a direct hit knocks it out.
  *
  * <p>Once a mob starts digging it keeps going: each block in its way comes straight after the last, the
  * mob stepping forward as the way opens, until nothing is left in its way or it finds a full path to the
@@ -228,7 +229,8 @@ public class WardCoreAttractGoal extends Goal {
 		BUILDER,
 		/**
 		 * Witches: never strike the core or dig. They follow the mob nearest the core, keep back from the core
-		 * itself, and throw splash potions to help the others along (see {@link SupportThrow}).
+		 * itself, and throw splash potions to help the others along (see {@link SupportThrow}), or at the core
+		 * itself once they can see it in range.
 		 */
 		SUPPORT;
 
@@ -334,7 +336,10 @@ public class WardCoreAttractGoal extends Goal {
 	private double siegeBearing;
 	private double siegeRadius;
 	private int siegeRecheck;
-	/** Skeletons: whether the core was in sight at the last check, and ticks to the next shot while shooting. */
+	/**
+	 * Skeletons and witches: whether the core was in sight at the last check. Skeletons: ticks to the next shot
+	 * while shooting.
+	 */
 	private boolean seesCore;
 	private boolean shooting;
 	private int shotCooldown;
@@ -1428,7 +1433,8 @@ public class WardCoreAttractGoal extends Goal {
 	// --- Witches backing the others up ---------------------------------------------------------------
 
 	/**
-	 * Support mobs: throws a potion at an ally that needs one, and keeps up with the ally nearest the core
+	 * Support mobs: with the core in sight and range, stands still and throws potions at it. Otherwise throws
+	 * a potion at an ally that needs one, and keeps up with the ally nearest the core
 	 * (stopping {@link #SUPPORT_FOLLOW_DISTANCE} short of it, and never closer than {@link #SUPPORT_STANDOFF}
 	 * to the core). With no ally in range it heads for the core, the same as any mob, and waits at the
 	 * standoff. It never digs, builds or strikes the core.
@@ -1438,9 +1444,13 @@ public class WardCoreAttractGoal extends Goal {
 			throwCooldown--;
 		}
 		boolean drinking = mob instanceof Witch witch && witch.isDrinkingPotion();
+		boolean coreInSight = canPotionCore();
 		if (throwCooldown <= 0 && !drinking) {
-			SupportThrow pick = pickSupportThrow();
-			if (pick != null) {
+			SupportThrow pick = coreInSight ? null : pickSupportThrow();
+			if (coreInSight) {
+				throwPotionAtCore();
+				throwCooldown = SUPPORT_THROW_INTERVAL;
+			} else if (pick != null) {
 				throwPotion(pick);
 				throwCooldown = SUPPORT_THROW_INTERVAL;
 			} else {
@@ -1450,6 +1460,12 @@ public class WardCoreAttractGoal extends Goal {
 		}
 
 		Vec3 core = Vec3.atCenterOf(corePos);
+		if (coreInSight) {
+			// Stands its ground and keeps throwing at the core.
+			mob.getNavigation().stop();
+			mob.getLookControl().setLookAt(core.x, core.y, core.z);
+			return;
+		}
 		boolean atStandoff = mob.distanceToSqr(core) < SUPPORT_STANDOFF * SUPPORT_STANDOFF;
 		Mob front = frontAlly();
 		if (front != null) {
@@ -1551,31 +1567,66 @@ public class WardCoreAttractGoal extends Goal {
 
 	/** True when a splash of harming on {@code target} would hurt neither this mob nor a living (not undead) ally. */
 	private boolean harmingIsSafe(Mob target) {
-		AABB splash = target.getBoundingBox().inflate(SUPPORT_HARMING_CLEARANCE, 2.5, SUPPORT_HARMING_CLEARANCE);
+		return harmingIsSafe(target.getBoundingBox());
+	}
+
+	private boolean harmingIsSafe(AABB target) {
+		AABB splash = target.inflate(SUPPORT_HARMING_CLEARANCE, 2.5, SUPPORT_HARMING_CLEARANCE);
 		return mob.level().getEntitiesOfClass(Mob.class, splash,
 				other -> !other.isInvertedHealAndHarm() && (other == mob || isAlly(other))).isEmpty();
+	}
+
+	/** Support: true while the core is within throwing range and in plain sight (rechecked every few ticks). */
+	private boolean canPotionCore() {
+		Vec3 eyes = mob.getEyePosition();
+		if (eyes.distanceToSqr(Vec3.atCenterOf(corePos)) > SUPPORT_THROW_RANGE * SUPPORT_THROW_RANGE) {
+			seesCore = false;
+			return false;
+		}
+		if (mob.tickCount % LINE_OF_SIGHT_INTERVAL == 0) {
+			seesCore = hasClearLine(eyes);
+		}
+		return seesCore;
+	}
+
+	/**
+	 * Lobs a splash potion at the core: a direct hit knocks it out, like an arrow
+	 * ({@link com.scryhat.basedefense.block.WardCoreBlock}). Harming, or weakness when harming would splash a
+	 * living ally (or the thrower) near the core: either does the job, and weakness hurts nobody on its side.
+	 */
+	private void throwPotionAtCore() {
+		Holder<Potion> potion = harmingIsSafe(new AABB(corePos)) ? Potions.HARMING : Potions.WEAKNESS;
+		Vec3 aim = Vec3.atCenterOf(corePos);
+		throwPotionAt(aim, potion);
+		WardCoreDebug.log("{} threw {} at Ward Core {}", WardCoreDebug.describe(mob), potion.getRegisteredName(),
+				WardCoreDebug.describe(corePos));
 	}
 
 	/** Lobs a splash potion at the ally, leading it the way a vanilla witch leads its target. */
 	private void throwPotion(SupportThrow pick) {
 		Mob ally = pick.ally();
-		ServerLevel level = getServerLevel(mob);
 		Vec3 motion = ally.getDeltaMovement();
-		double dx = ally.getX() + motion.x - mob.getX();
-		double dy = ally.getEyeY() - 1.1 - mob.getY();
-		double dz = ally.getZ() + motion.z - mob.getZ();
+		mob.getLookControl().setLookAt(ally);
+		throwPotionAt(new Vec3(ally.getX() + motion.x, ally.getEyeY() - 1.1, ally.getZ() + motion.z), pick.potion());
+		WardCoreDebug.log("{} threw {} at {}", WardCoreDebug.describe(mob), pick.potion().getRegisteredName(),
+				WardCoreDebug.describe(ally));
+	}
+
+	/** Throws a splash potion to land at {@code aim}, the way a vanilla witch throws one at its target. */
+	private void throwPotionAt(Vec3 aim, Holder<Potion> potion) {
+		ServerLevel level = getServerLevel(mob);
+		double dx = aim.x - mob.getX();
+		double dy = aim.y - mob.getY();
+		double dz = aim.z - mob.getZ();
 		double flat = Math.sqrt(dx * dx + dz * dz);
 		float uncertainty = mob instanceof RangedAttackMob ranged ? ranged.rangedAttackUncertainty(level) : 8.0F;
-		mob.getLookControl().setLookAt(ally);
 		Projectile.spawnProjectileUsingShoot(ThrownSplashPotion::new, level,
-				PotionContents.createItemStack(Items.SPLASH_POTION, pick.potion()), mob, dx, dy + flat * 0.2, dz,
+				PotionContents.createItemStack(Items.SPLASH_POTION, potion), mob, dx, dy + flat * 0.2, dz,
 				flat <= 2.0 ? 0.45F : 0.75F, uncertainty);
 		if (!mob.isSilent()) {
 			level.playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.WITCH_THROW, mob.getSoundSource(), 1.0F,
 					0.8F + mob.getRandom().nextFloat() * 0.4F);
 		}
-		WardCoreDebug.log("{} threw {} at {}", WardCoreDebug.describe(mob), pick.potion().getRegisteredName(),
-				WardCoreDebug.describe(ally));
 	}
 
 	// --- Pillagers building --------------------------------------------------------------------------
