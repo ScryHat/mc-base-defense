@@ -563,7 +563,8 @@ public class WardCoreAttractGoal extends Goal {
 		if (siegeTarget == null || --siegeRecheck <= 0) {
 			siegeRecheck = SIEGE_RECHECK_REPATHS;
 			Path direct = mob.getNavigation().createPath(x, corePos.getY(), z, 1);
-			if (direct == null || direct.canReach()) {
+			// No path at all (the pathfinder can fail for a moment, e.g. mid-jump) is no news: keep any siege going.
+			if (direct == null ? siegeTarget == null : direct.canReach()) {
 				if (siegeTarget != null) {
 					WardCoreDebug.log("{} found a way to Ward Core {}", WardCoreDebug.describe(mob),
 							WardCoreDebug.describe(corePos));
