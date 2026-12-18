@@ -46,6 +46,7 @@ public record WaveSettings(
 	public static final WaveSettings DEFAULTS = new WaveSettings(600, 1200, 5, 4.0, 24.0, 40.0, 10, List.of(
 			new MobEntry(EntityTypes.ZOMBIE, 10, 1),
 			new MobEntry(EntityTypes.SKELETON, 6, 3),
+			new MobEntry(EntityTypes.VINDICATOR, 2, 4),
 			new MobEntry(EntityTypes.SPIDER, 5, 5),
 			new MobEntry(EntityTypes.PILLAGER, 3, 6),
 			new MobEntry(EntityTypes.WITCH, 2, 7),

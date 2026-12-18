@@ -44,6 +44,7 @@ import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.core.Holder;
 import net.minecraft.world.entity.monster.illager.Pillager;
+import net.minecraft.world.entity.monster.illager.Vindicator;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
 import net.minecraft.world.entity.monster.spider.Spider;
@@ -100,6 +101,7 @@ import org.jspecify.annotations.Nullable;
  * ones) and set them down nearby, and skeletons hunt players from twice as far but dig at half speed. Pillagers
  * build instead of digging, while their supply lasts: they put up ladders to climb a wall in their way, lay planks
  * to bridge a gap (water, lava, a drop) toward the core, and hang ladders to climb down a drop too deep to jump.
+ * Vindicators chop through wood (doors included) four times as fast as other mobs dig, but are slower on stone.
  * Witches support the others: they follow the mob nearest the core, keep back from the core, and throw splash
  * potions at the mobs it is calling (healing, or harming for the undead; fire resistance; swiftness). A witch that
  * can see the core within {@value #SUPPORT_THROW_RANGE} blocks throws at the core instead, and a direct hit knocks it out.
@@ -194,6 +196,9 @@ public class WardCoreAttractGoal extends Goal {
 
 	/** Skeletons dig this many times slower than other mobs. */
 	private static final float SKELETON_BREAK_MULTIPLIER = 2.0F;
+	/** Vindicators: how long they take on wood (axe blocks), and on anything else, against other mobs. */
+	private static final float BREACHER_WOOD_MULTIPLIER = 0.25F;
+	private static final float BREACHER_OTHER_MULTIPLIER = 1.5F;
 	/** Skeletons notice and chase players this much farther than their normal follow range (16 -> 32). */
 	private static final double SKELETON_EXTRA_FOLLOW_RANGE = 16.0;
 	private static final Identifier SKELETON_HUNT_MODIFIER = BaseDefense.id("ward_core_hunt");
@@ -228,6 +233,11 @@ public class WardCoreAttractGoal extends Goal {
 		 */
 		BUILDER,
 		/**
+		 * Vindicators: dig like a digger, but chop through wood (anything an axe is for, doors included) four
+		 * times as fast, and get through everything else at two-thirds speed.
+		 */
+		BREACHER,
+		/**
 		 * Witches: never strike the core or dig. They follow the mob nearest the core, keep back from the core
 		 * itself, and throw splash potions to help the others along (see {@link SupportThrow}), or at the core
 		 * itself once they can see it in range.
@@ -252,6 +262,9 @@ public class WardCoreAttractGoal extends Goal {
 			}
 			if (mob instanceof Pillager) {
 				return BUILDER;
+			}
+			if (mob instanceof Vindicator) {
+				return BREACHER;
 			}
 			return DIGGER;
 		}
@@ -1131,6 +1144,9 @@ public class WardCoreAttractGoal extends Goal {
 			case MOVER -> ENDERMAN_LIFT_TICKS;
 			case ARCHER -> Math.max(MIN_BREAK_TICKS,
 					Mth.ceil(hardness * BREAK_TICKS_PER_HARDNESS * SKELETON_BREAK_MULTIPLIER));
+			case BREACHER -> Math.max(MIN_BREAK_TICKS, Mth.ceil(hardness * BREAK_TICKS_PER_HARDNESS
+					* (level.getBlockState(pos).is(BlockTags.MINEABLE_WITH_AXE) ? BREACHER_WOOD_MULTIPLIER
+							: BREACHER_OTHER_MULTIPLIER)));
 			default -> Math.max(MIN_BREAK_TICKS, Mth.ceil(hardness * BREAK_TICKS_PER_HARDNESS));
 		};
 		lastBreakStage = -1;

@@ -39,16 +39,18 @@
 	// A plain id ("minecraft:zombie") also works: weight 1, from wave 1.
 	//
 	// With the defaults below, waves 1-2 are all zombies; by wave 12 a mob is a
-	// zombie 32% of the time, skeleton 19%, spider 16%, creeper 10%, pillager 10%,
-	// witch 6%, enderman 6%. Wave pillagers come as builders, carrying planks and
-	// ladders; witches hang back and throw potions to heal and speed up the others.
+	// zombie 30% of the time, skeleton 18%, spider 15%, creeper 9%, pillager 9%,
+	// vindicator 6%, witch 6%, enderman 6%. Vindicators chop through wood fast;
+	// wave pillagers come as builders, carrying planks and ladders; witches hang
+	// back and throw potions to heal and speed up the others, or at a core they can see.
 	"mobs": [
-		{ "type": "minecraft:zombie",   "weight": 10, "from_wave": 1 },
-		{ "type": "minecraft:skeleton", "weight": 6,  "from_wave": 3 },
-		{ "type": "minecraft:spider",   "weight": 5,  "from_wave": 5 },
-		{ "type": "minecraft:pillager", "weight": 3,  "from_wave": 6 },
-		{ "type": "minecraft:witch",    "weight": 2,  "from_wave": 7 },
-		{ "type": "minecraft:creeper",  "weight": 3,  "from_wave": 8 },
-		{ "type": "minecraft:enderman", "weight": 2,  "from_wave": 12 }
+		{ "type": "minecraft:zombie",      "weight": 10, "from_wave": 1 },
+		{ "type": "minecraft:skeleton",    "weight": 6,  "from_wave": 3 },
+		{ "type": "minecraft:vindicator",  "weight": 2,  "from_wave": 4 },
+		{ "type": "minecraft:spider",      "weight": 5,  "from_wave": 5 },
+		{ "type": "minecraft:pillager",    "weight": 3,  "from_wave": 6 },
+		{ "type": "minecraft:witch",       "weight": 2,  "from_wave": 7 },
+		{ "type": "minecraft:creeper",     "weight": 3,  "from_wave": 8 },
+		{ "type": "minecraft:enderman",    "weight": 2,  "from_wave": 12 }
 	]
 }
