@@ -32,6 +32,8 @@ import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -69,7 +71,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Once a mob starts digging it keeps going: each block in its way comes straight after the last, the
  * mob stepping forward as the way opens, until nothing is left in its way or it finds a full path to the
- * core (it rechecks every so often while it digs).
+ * core (it rechecks every so often while it digs). When the core is higher or lower, it digs a ramp: it
+ * clears headroom above each step up, or opens the floor ahead to step down, and takes each step itself
+ * (up onto a free step, or down a drop of a few blocks, never into lava or fire) even when its path doesn't.
  *
  * <p>When the core is walled off, the mobs spread out around the walls instead of all crowding the spot
  * nearest the core (the middle of each side of a square base): each takes its own bearing around the core,
@@ -104,6 +108,8 @@ public class WardCoreAttractGoal extends Goal {
 	private static final int BREAK_SWING_INTERVAL = 8;
 	/** After clearing the way ahead, ticks the mob gets to step into the gap before it looks for the next block. */
 	private static final int ADVANCE_TICKS = 20;
+	/** Farthest a mob drops when it takes a step down a ramp (more would hurt it). */
+	private static final int MAX_RAMP_DROP = 3;
 
 	/** Path straight to the core only when it is this much inside the mob's follow range. */
 	private static final double PATH_RANGE_MARGIN = 4.0;
@@ -411,7 +417,16 @@ public class WardCoreAttractGoal extends Goal {
 		if (isStuck()) {
 			boolean onFullPath = isFollowingFullPath();
 			BlockPos obstacle = findObstacle();
-			if (obstacle == null) {
+			Direction step = obstacle == null ? findRampStep() : null;
+			if (step != null) {
+				// Nothing to dig, but a step up or a drop down toward the core the mob isn't taking (its path
+				// doesn't lead there): it takes it, and carries on up or down the ramp from there.
+				WardCoreDebug.log("{} taking a ramp {} toward Ward Core {}", WardCoreDebug.describe(mob),
+						dyToCore(mob.blockPosition()) > 0 ? "up" : "down", WardCoreDebug.describe(corePos));
+				digging = true;
+				dugFromFullPath = onFullPath;
+				takeStep(step);
+			} else if (obstacle == null) {
 				if (WardCoreDebug.enabled()) {
 					logBlocked();
 				}
@@ -731,19 +746,27 @@ public class WardCoreAttractGoal extends Goal {
 			}
 		}
 
+		BlockPos found = null;
+		for (Direction dir : directionsToCore(feet)) {
+			found = findObstacleToward(feet, dir, dy, height);
+			digDir = dir;
+			if (found != null) {
+				break;
+			}
+		}
+		return found;
+	}
+
+	/** The way toward the core from {@code feet} along its main axis, then along the other axis (if any). */
+	private List<Direction> directionsToCore(BlockPos feet) {
+		int dx = corePos.getX() - feet.getX();
+		int dz = corePos.getZ() - feet.getZ();
 		Direction xDir = dx > 0 ? Direction.EAST : Direction.WEST;
 		Direction zDir = dz > 0 ? Direction.SOUTH : Direction.NORTH;
 		boolean xFirst = Math.abs(dx) >= Math.abs(dz);
 		Direction primary = xFirst ? xDir : zDir;
 		Direction secondary = xFirst ? (dz != 0 ? zDir : null) : (dx != 0 ? xDir : null);
-
-		BlockPos found = findObstacleToward(feet, primary, dy, height);
-		digDir = primary;
-		if (found == null && secondary != null) {
-			found = findObstacleToward(feet, secondary, dy, height);
-			digDir = secondary;
-		}
-		return found;
+		return secondary != null ? List.of(primary, secondary) : List.of(primary);
 	}
 
 	private int dyToCore(BlockPos feet) {
@@ -945,7 +968,8 @@ public class WardCoreAttractGoal extends Goal {
 			endDigging();
 			return;
 		}
-		boolean moved = !Objects.equals(mob.blockPosition(), digFeet);
+		// On the ground in a new block: mid-jump up a step doesn't count yet.
+		boolean moved = !Objects.equals(mob.blockPosition(), digFeet) && mob.onGround();
 		if (!moved && advanceTicks > 0) {
 			return;
 		}
@@ -953,9 +977,91 @@ public class WardCoreAttractGoal extends Goal {
 		BlockPos next = findObstacle();
 		if (next != null) {
 			startBreaking(next);
+			return;
+		}
+		Direction step = findRampStep();
+		if (step != null) {
+			takeStep(step);
 		} else {
 			endDigging();
 		}
+	}
+
+	/** Steps from where the mob stands one block {@code dir}: up onto a step, or off the edge of a drop. */
+	private void takeStep(Direction dir) {
+		digFeet = mob.blockPosition();
+		digDir = dir;
+		startAdvance();
+	}
+
+	/**
+	 * When the core is higher or lower than the mob and there is nothing in its way to dig, a step up or
+	 * down it can take toward the core: a free step up (solid block in front, room above it), or a drop of
+	 * at most {@link #MAX_RAMP_DROP} blocks onto a floor. Never into lava or fire. Null if there is none.
+	 */
+	private @Nullable Direction findRampStep() {
+		BlockPos feet = mob.blockPosition();
+		int dy = dyToCore(feet);
+		boolean besideCore = Math.abs(corePos.getX() - feet.getX()) <= 1 && Math.abs(corePos.getZ() - feet.getZ()) <= 1;
+		if (dy == 0 || besideCore || !mob.onGround()) {
+			// Right above or below the core, digging straight down (or reaching up) is the way.
+			return null;
+		}
+		for (Direction dir : directionsToCore(feet)) {
+			if (dy > 0 ? canStepUp(feet, dir) : canStepDown(feet, dir)) {
+				return dir;
+			}
+		}
+		return null;
+	}
+
+	private boolean canStepUp(BlockPos feet, Direction dir) {
+		BlockPos front = feet.relative(dir);
+		int height = mobHeight();
+		if (!isSolid(front) || isSolid(feet.above(height))) {
+			return false;
+		}
+		for (int i = 1; i <= height; i++) {
+			if (isSolid(front.above(i)) || isHazard(front.above(i))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private boolean canStepDown(BlockPos feet, Direction dir) {
+		BlockPos front = feet.relative(dir);
+		for (int i = 0; i < mobHeight(); i++) {
+			if (isSolid(front.above(i)) || isHazard(front.above(i))) {
+				return false;
+			}
+		}
+		if (isSolid(front.below())) {
+			// Level ground ahead: no drop to take (walking on is up to the mob's path).
+			return false;
+		}
+		for (int d = 1; d <= MAX_RAMP_DROP + 1; d++) {
+			BlockPos pos = front.below(d);
+			if (isHazard(pos)) {
+				return false;
+			}
+			if (isSolid(pos)) {
+				return d >= 2;
+			}
+		}
+		return false;
+	}
+
+	private boolean isSolid(BlockPos pos) {
+		Level level = mob.level();
+		return !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty();
+	}
+
+	private boolean isHazard(BlockPos pos) {
+		Level level = mob.level();
+		BlockState state = level.getBlockState(pos);
+		return level.getFluidState(pos).is(FluidTags.LAVA) || state.is(BlockTags.FIRE)
+				|| state.is(Blocks.MAGMA_BLOCK) || state.is(BlockTags.CAMPFIRES);
 	}
 
 	/**
