@@ -2,7 +2,7 @@
   "block.basedefense.ward_core": "Ward Core",
   "tag.item.basedefense.ward_core_fuel": "Ward Core Fuel",
   "block.basedefense.ward_core.full": "Ward Core is full",
-  "block.basedefense.ward_core.status.powered": "Ward Core: powered (%ss of fuel)",
+  "block.basedefense.ward_core.status.powered": "Ward Core: powered (%s of fuel)",
   "block.basedefense.ward_core.status.no_fuel": "Ward Core: out of fuel",
-  "block.basedefense.ward_core.status.no_sky": "Ward Core: needs a clear view of the sky (%ss of fuel)"
+  "block.basedefense.ward_core.status.no_sky": "Ward Core: needs a clear view of the sky (%s of fuel)"
 }

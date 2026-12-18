@@ -1,6 +1,6 @@
 package com.scryhat.basedefense.block;
 
-import com.scryhat.basedefense.config.WaveSettings;
+import com.scryhat.basedefense.debug.WardCoreDebug;
 import com.scryhat.basedefense.entity.ai.WardCoreAttractGoal;
 import com.scryhat.basedefense.registry.ModBlockEntities;
 import com.scryhat.basedefense.registry.ModTags;
@@ -23,8 +23,10 @@ import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.AABB;
 
 public class WardCoreBlockEntity extends BlockEntity {
-	/** Ticks of operation one fuel item provides (10 seconds while testing). */
-	public static final int TICKS_PER_FUEL = 200;
+	/** Ticks of operation one fuel item provides (5 minutes). */
+	public static final int TICKS_PER_FUEL = 5 * 60 * 20;
+	/** Debug mode: fuel added within this many ticks of the last is logged as one line. */
+	private static final int FUEL_LOG_QUIET_TICKS = 20;
 	/** Most fuel items the core can hold at once. */
 	public static final int MAX_FUEL_ITEMS = 64;
 	public static final int MAX_FUEL_TICKS = TICKS_PER_FUEL * MAX_FUEL_ITEMS;
@@ -42,6 +44,9 @@ public class WardCoreBlockEntity extends BlockEntity {
 	private int wave;
 	/** Ticks until the next wave; -1 means the run has not started. */
 	private int waveCooldown = -1;
+	/** Debug mode: fuel items added since the last fuel log line, and the game time of the latest. Not saved. */
+	private int unloggedFuelItems;
+	private long lastFuelTime;
 
 	public WardCoreBlockEntity(BlockPos pos, BlockState state) {
 		super(ModBlockEntities.WARD_CORE, pos, state);
@@ -60,7 +65,20 @@ public class WardCoreBlockEntity extends BlockEntity {
 		}
 
 		if (state.getValue(WardCoreBlock.POWERED) != powered) {
+			if (powered) {
+				WardCoreDebug.log("Ward Core {} powered on ({} of fuel)", WardCoreDebug.describe(pos),
+						formatTime(core.fuelTicks));
+			} else {
+				WardCoreDebug.log("Ward Core {} powered off: {}", WardCoreDebug.describe(pos),
+						core.fuelTicks > 0 ? "no sky access (waves paused)" : "out of fuel");
+			}
 			level.setBlock(pos, state.setValue(WardCoreBlock.POWERED, powered), Block.UPDATE_ALL);
+		}
+
+		if (core.unloggedFuelItems > 0 && level.getGameTime() - core.lastFuelTime >= FUEL_LOG_QUIET_TICKS) {
+			WardCoreDebug.log("Ward Core {} fueled with {} item(s): {} of fuel", WardCoreDebug.describe(pos),
+					core.unloggedFuelItems, formatTime(core.fuelTicks));
+			core.unloggedFuelItems = 0;
 		}
 
 		if (powered && core.tickCounter % ATTRACT_INTERVAL == 0) {
@@ -77,12 +95,19 @@ public class WardCoreBlockEntity extends BlockEntity {
 	/** Counts down to the next wave and spawns it. Paused (not reset) while the core has fuel but no sky. */
 	private void tickWaves(Level level, BlockPos pos) {
 		if (waveCooldown < 0) {
-			waveCooldown = WaveSettings.get().firstWaveDelay();
+			waveCooldown = WardCoreDebug.firstWaveDelay();
+			WardCoreDebug.log("Ward Core {} run started: first wave in {}s", WardCoreDebug.describe(pos),
+					waveCooldown / 20);
+		} else if (WardCoreDebug.enabled() && waveCooldown > WardCoreDebug.WAVE_INTERVAL) {
+			// Debug mode switched on mid-countdown: don't sit out the rest of the normal timer.
+			waveCooldown = WardCoreDebug.WAVE_INTERVAL;
 		}
 		if (--waveCooldown <= 0 && level instanceof ServerLevel serverLevel) {
 			wave++;
 			WardCoreWaves.spawnWave(serverLevel, pos, wave);
-			waveCooldown = WaveSettings.get().waveInterval();
+			waveCooldown = WardCoreDebug.waveInterval();
+			WardCoreDebug.log("Ward Core {} next wave ({}) in {}s", WardCoreDebug.describe(pos), wave + 1,
+					waveCooldown / 20);
 		}
 		setChanged();
 	}
@@ -90,6 +115,8 @@ public class WardCoreBlockEntity extends BlockEntity {
 	/** Out of fuel or struck: the next run starts over from wave 1. */
 	private void resetWaves() {
 		if (wave != 0 || waveCooldown != -1) {
+			WardCoreDebug.log("Ward Core {} run reset after {} wave(s); next run starts at wave 1",
+					WardCoreDebug.describe(worldPosition), wave);
 			wave = 0;
 			waveCooldown = -1;
 			setChanged();
@@ -114,6 +141,10 @@ public class WardCoreBlockEntity extends BlockEntity {
 	public void onStruck() {
 		if (level == null || level.isClientSide()) {
 			return;
+		}
+		if (fuelTicks > 0) {
+			WardCoreDebug.log("Ward Core {} knocked out at wave {}: {} of fuel lost",
+					WardCoreDebug.describe(worldPosition), wave, formatTime(fuelTicks));
 		}
 		fuelTicks = 0;
 		resetWaves();
@@ -153,8 +184,24 @@ public class WardCoreBlockEntity extends BlockEntity {
 		if (accepted > 0) {
 			fuelTicks += accepted * TICKS_PER_FUEL;
 			setChanged();
+			// Logged by serverTick once the player stops adding fuel, so holding right-click gives one line.
+			unloggedFuelItems += accepted;
+			if (level != null) {
+				lastFuelTime = level.getGameTime();
+			}
 		}
 		return accepted;
+	}
+
+	/** {@code ticks} as a clock, rounded up to the second: {@code 0:09}, {@code 4:59}, {@code 1:02:30}. */
+	public static String formatTime(int ticks) {
+		int total = (Math.max(0, ticks) + 19) / 20;
+		int hours = total / 3600;
+		int minutes = total / 60 % 60;
+		int seconds = total % 60;
+		return hours > 0
+				? String.format("%d:%02d:%02d", hours, minutes, seconds)
+				: String.format("%d:%02d", minutes, seconds);
 	}
 
 	public int getFuelTicks() {
@@ -162,7 +209,6 @@ public class WardCoreBlockEntity extends BlockEntity {
 	}
 
 	public Component statusMessage() {
-		int seconds = (fuelTicks + 19) / 20;
 		String key;
 		if (!hasSkyAccess(level, worldPosition)) {
 			key = "block.basedefense.ward_core.status.no_sky";
@@ -171,7 +217,7 @@ public class WardCoreBlockEntity extends BlockEntity {
 		} else {
 			key = "block.basedefense.ward_core.status.powered";
 		}
-		return Component.translatable(key, seconds);
+		return Component.translatable(key, formatTime(fuelTicks));
 	}
 
 	@Override

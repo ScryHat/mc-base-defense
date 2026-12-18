@@ -1,10 +1,14 @@
 package com.scryhat.basedefense.block;
 
 import com.scryhat.basedefense.config.WaveSettings;
+import com.scryhat.basedefense.debug.WardCoreDebug;
 import com.scryhat.basedefense.entity.ai.WardCoreAttractGoal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -61,13 +65,23 @@ public final class WardCoreWaves {
 	/** Spawns wave {@code wave} around the core at {@code corePos} and sends it at the core. Returns how many spawned. */
 	public static int spawnWave(ServerLevel level, BlockPos corePos, int wave) {
 		RandomSource random = level.getRandom();
+		List<EntityType<?>> planned = mobsForWave(wave, random);
+		Map<String, Integer> missed = new TreeMap<>();
 		int spawned = 0;
-		for (EntityType<?> type : mobsForWave(wave, random)) {
+		for (EntityType<?> type : planned) {
 			if (spawnOne(level, corePos, type, random)) {
 				spawned++;
+			} else {
+				missed.merge(BuiltInRegistries.ENTITY_TYPE.getKey(type).toString(), 1, Integer::sum);
 			}
 		}
 		level.playSound(null, corePos, SoundEvents.RAID_HORN, SoundSource.HOSTILE, 4.0F, 1.0F);
+		if (WardCoreDebug.enabled()) {
+			Map<String, Integer> counts = new TreeMap<>();
+			planned.forEach(type -> counts.merge(BuiltInRegistries.ENTITY_TYPE.getKey(type).toString(), 1, Integer::sum));
+			WardCoreDebug.log("Ward Core {} wave {}: spawned {}/{} {}{}", WardCoreDebug.describe(corePos), wave, spawned,
+					planned.size(), counts, missed.isEmpty() ? "" : ", found no spawn spot for " + missed);
+		}
 		return spawned;
 	}
 

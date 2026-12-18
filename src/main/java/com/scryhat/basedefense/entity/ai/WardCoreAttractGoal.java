@@ -2,6 +2,7 @@ package com.scryhat.basedefense.entity.ai;
 
 import com.scryhat.basedefense.BaseDefense;
 import com.scryhat.basedefense.block.WardCoreBlockEntity;
+import com.scryhat.basedefense.debug.WardCoreDebug;
 import com.scryhat.basedefense.mixin.MobAccessor;
 import com.scryhat.basedefense.registry.ModTags;
 import java.util.ArrayList;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -173,6 +175,11 @@ public class WardCoreAttractGoal extends Goal {
 	/** Where an enderman lifted the block it is carrying from (it won't put it back there); null if none. */
 	private BlockPos liftedFrom;
 	private int carryTicks;
+	/**
+	 * Debug mode: the block (or, with nothing solid in the way, the spot the mob stood on) it was last logged
+	 * as stuck at, so each mob reports each blockage once.
+	 */
+	private BlockPos loggedBlockedAt;
 
 	public WardCoreAttractGoal(Mob mob) {
 		this.mob = mob;
@@ -209,6 +216,9 @@ public class WardCoreAttractGoal extends Goal {
 		long now = mob.level().getGameTime();
 		// Stick with the current core while it is still calling; otherwise switch to whichever core called.
 		if (corePos == null || corePos.equals(pos) || now > luredUntil) {
+			if (!pos.equals(corePos) || now > luredUntil) {
+				WardCoreDebug.log("{} lured by Ward Core {}", WardCoreDebug.describe(mob), WardCoreDebug.describe(pos));
+			}
 			corePos = pos.immutable();
 		}
 		if (corePos.equals(pos)) {
@@ -288,6 +298,10 @@ public class WardCoreAttractGoal extends Goal {
 			// swelling comes two ticks before the explosion, the last moment this goal is sure to run.
 			mob.getNavigation().stop();
 			if (inReach() && creeper.getSwelling(1.0F) >= 1.0F) {
+				if (core.getFuelTicks() > 0) {
+					WardCoreDebug.log("{} blew up at Ward Core {}", WardCoreDebug.describe(mob),
+							WardCoreDebug.describe(corePos));
+				}
 				core.onStruck();
 			}
 			return;
@@ -306,10 +320,13 @@ public class WardCoreAttractGoal extends Goal {
 			mob.getNavigation().stop();
 			if (mob instanceof Creeper creeper) {
 				// No arms to hit with: it lights its fuse, and the blast knocks the core out (above).
+				WardCoreDebug.log("{} lit its fuse at Ward Core {}", WardCoreDebug.describe(mob),
+						WardCoreDebug.describe(corePos));
 				creeper.ignite();
 				return;
 			}
 			if (++windup >= ATTACK_WINDUP) {
+				WardCoreDebug.log("{} struck Ward Core {}", WardCoreDebug.describe(mob), WardCoreDebug.describe(corePos));
 				mob.swingForAttack(InteractionHand.MAIN_HAND);
 				core.onStruck();
 			}
@@ -343,16 +360,77 @@ public class WardCoreAttractGoal extends Goal {
 			boolean onFullPath = isFollowingFullPath();
 			BlockPos obstacle = findObstacle();
 			if (obstacle == null) {
+				if (WardCoreDebug.enabled()) {
+					logBlocked();
+				}
 				resetProgress();
 			} else if (mob instanceof Creeper creeper) {
 				// Creepers don't dig: they blow the wall open (and themselves with it).
+				WardCoreDebug.log("{} lit its fuse to blow open {}", WardCoreDebug.describe(mob),
+						WardCoreDebug.describe(mob.level().getBlockState(obstacle), obstacle));
 				creeper.ignite();
 			} else {
+				WardCoreDebug.log("{} started digging toward Ward Core {} (full path: {})", WardCoreDebug.describe(mob),
+						WardCoreDebug.describe(corePos), onFullPath);
 				digging = true;
 				dugFromFullPath = onFullPath;
 				startBreaking(obstacle);
 			}
 		}
+	}
+
+	/**
+	 * Debug mode: logs that the mob is stuck with nothing it can break, naming the first solid block in front
+	 * of it (toward the core) and why it can't get through that block. Once per mob per blockage.
+	 */
+	private void logBlocked() {
+		Level level = mob.level();
+		BlockPos feet = mob.blockPosition();
+		int dx = corePos.getX() - feet.getX();
+		int dy = corePos.getY() - feet.getY();
+		int dz = corePos.getZ() - feet.getZ();
+		Direction dir = Math.abs(dx) >= Math.abs(dz)
+				? (dx > 0 ? Direction.EAST : Direction.WEST)
+				: (dz > 0 ? Direction.SOUTH : Direction.NORTH);
+		BlockPos front = feet.relative(dir);
+		BlockPos blocker = null;
+		// The column the mob digs through: its own height, plus the headroom above the step when climbing.
+		int top = dy > 0 ? mobHeight() : mobHeight() - 1;
+		for (int i = 0; i <= top && blocker == null; i++) {
+			BlockPos pos = front.above(i);
+			if (!level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) {
+				blocker = pos.immutable();
+			}
+		}
+		BlockPos key = blocker != null ? blocker : feet.immutable();
+		if (key.equals(loggedBlockedAt)) {
+			return;
+		}
+		loggedBlockedAt = key;
+
+		String why;
+		if (blocker == null) {
+			why = "nothing solid in front of it" + (dy > 0 ? " (core is " + dy + " up: it can't climb)"
+					: dy < 0 ? " (core is " + -dy + " down)" : "");
+		} else {
+			BlockState state = level.getBlockState(blocker);
+			String block = WardCoreDebug.describe(state, blocker);
+			if (!canGrief()) {
+				why = block + " in the way, mobGriefing is off";
+			} else if (blocker.equals(corePos)) {
+				why = "the core itself in the way, but not in reach";
+			} else if (state.getDestroySpeed(level, blocker) < 0.0F) {
+				why = block + " in the way, unbreakable";
+			} else if (role == Role.MOVER && !canLift(state)) {
+				why = block + " in the way, can't be lifted";
+			} else if (role != Role.MOVER && state.is(ModTags.WARD_CORE_MOB_PROOF)) {
+				why = block + " in the way, mob-proof";
+			} else {
+				why = block + " in the way, breakable but kept as a step to climb (core is " + dy + " up)";
+			}
+		}
+		WardCoreDebug.log("{} is stuck {} blocks from Ward Core {}: {}", WardCoreDebug.describe(mob),
+				Mth.floor(Math.sqrt(mob.distanceToSqr(Vec3.atCenterOf(corePos)))), WardCoreDebug.describe(corePos), why);
 	}
 
 	/** Roughly melee reach: the mob's hitbox, grown by a block sideways, touches the core. */
@@ -608,6 +686,8 @@ public class WardCoreAttractGoal extends Goal {
 
 		if (breakTicks >= breakTime) {
 			BlockPos cleared = breakPos;
+			WardCoreDebug.log("{} broke {} ({} ticks)", WardCoreDebug.describe(mob), WardCoreDebug.describe(state, cleared),
+					breakTime);
 			level.destroyBlock(cleared, true, mob);
 			cancelBreaking();
 			onCleared(cleared);
@@ -692,6 +772,9 @@ public class WardCoreAttractGoal extends Goal {
 
 	/** Stops tunnelling and goes back to walking, pathing again right away. */
 	private void endDigging() {
+		if (digging) {
+			WardCoreDebug.log("{} stopped digging", WardCoreDebug.describe(mob));
+		}
 		digging = false;
 		dugFromFullPath = false;
 		advanceTicks = 0;
@@ -736,6 +819,7 @@ public class WardCoreAttractGoal extends Goal {
 			// Already holding something of its own: put that down first.
 			dropAsItem(enderman.getCarriedBlock());
 		}
+		WardCoreDebug.log("{} lifted {}", WardCoreDebug.describe(mob), WardCoreDebug.describe(state, pos));
 		level.removeBlock(pos, false);
 		level.gameEvent(GameEvent.BLOCK_DESTROY, pos, GameEvent.Context.of(mob, state));
 		level.playSound(null, pos, SoundEvents.ENDERMAN_TELEPORT, SoundSource.HOSTILE, 0.6F, 1.4F);
@@ -762,7 +846,11 @@ public class WardCoreAttractGoal extends Goal {
 			BlockState placed = Block.updateFromNeighbourShapes(carried, level, spot);
 			level.setBlockAndUpdate(spot, placed);
 			level.gameEvent(GameEvent.BLOCK_PLACE, spot, GameEvent.Context.of(mob, placed));
+			WardCoreDebug.log("{} set down {}{}", WardCoreDebug.describe(mob), WardCoreDebug.describe(placed, spot),
+					dugOut.contains(spot) ? " (inside its own tunnel)" : "");
 		} else {
+			WardCoreDebug.log("{} had nowhere to set down {}; dropped it as an item", WardCoreDebug.describe(mob),
+					BuiltInRegistries.BLOCK.getKey(carried.getBlock()));
 			dropAsItem(carried);
 		}
 		enderman.setCarriedBlock(null);

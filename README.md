@@ -26,3 +26,11 @@ Which blocks lured mobs can get through is set by block tags, overridable the sa
   Endermen ignore this list and lift these blocks out of their way.
 - `data/basedefense/tags/block/ward_core_enderman_proof.json`: blocks endermen won't lift either.
   Empty by default, so endermen are the counter to walls nothing else can get through.
+
+## Debug mode
+`/basedefense debug on|off` (cheats needed; `/basedefense debug` shows the current state).
+While on, Ward Core events (power, fuel, waves, lured mobs, digging, endermen moving blocks,
+strikes on the core) are logged with a `[debug]` prefix, and wave timers are cut short for testing:
+the first wave comes as soon as a core powers up, then one every 15 seconds. `waves.json` is not
+changed and its timers apply again once debug mode is off. On by default in `runClient`/`runServer`,
+off in a normal install; not saved across restarts.

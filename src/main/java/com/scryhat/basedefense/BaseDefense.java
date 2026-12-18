@@ -1,10 +1,12 @@
 package com.scryhat.basedefense;
 
 import com.scryhat.basedefense.config.WaveSettings;
+import com.scryhat.basedefense.debug.WardCoreDebug;
 import com.scryhat.basedefense.registry.ModBlockEntities;
 import com.scryhat.basedefense.registry.ModBlocks;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 
@@ -38,7 +40,10 @@ public class BaseDefense implements ModInitializer {
 		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS)
 				.register(output -> output.insertAfter(Blocks.BEACON, ModBlocks.WARD_CORE));
 
-		LOGGER.info("Base Defense loaded");
+		CommandRegistrationCallback.EVENT.register(
+				(dispatcher, registryAccess, environment) -> WardCoreDebug.registerCommand(dispatcher));
+
+		LOGGER.info("Base Defense loaded{}", WardCoreDebug.enabled() ? " (debug mode on)" : "");
 	}
 
 	public static Identifier id(String path) {
