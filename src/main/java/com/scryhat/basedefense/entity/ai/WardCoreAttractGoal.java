@@ -553,7 +553,7 @@ public class WardCoreAttractGoal extends Goal {
 			// moment this goal is sure to run.
 			mob.getNavigation().stop();
 			if (creeper.getSwelling(1.0F) >= 1.0F && blastReachesCore(creeper, 0.0)) {
-				if (core.getFuelTicks() > 0) {
+				if (core.isRunning()) {
 					WardCoreDebug.log("{} blew up {} blocks from Ward Core {}", WardCoreDebug.describe(mob),
 							String.format("%.1f", Math.sqrt(new AABB(corePos).distanceToSqr(mob.position()))),
 							WardCoreDebug.describe(corePos));

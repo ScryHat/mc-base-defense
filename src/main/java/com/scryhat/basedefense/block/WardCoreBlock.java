@@ -1,8 +1,8 @@
 package com.scryhat.basedefense.block;
 
+import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.debug.WardCoreDebug;
 import com.scryhat.basedefense.registry.ModBlockEntities;
-import com.scryhat.basedefense.registry.ModTags;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
@@ -26,19 +26,21 @@ import net.minecraft.world.phys.BlockHitResult;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A single-block core that runs on fuel items and only operates with a clear view of the sky
+ * A single-block core that runs on fuel and only operates with a clear view of the sky
  * (same rule as a beacon beam: nothing fully opaque above it, except bedrock).
  *
- * <p>Right-click with a fuel item (see {@link ModTags#WARD_CORE_FUEL}) to add one; sneak-right-click
- * to add the whole stack. Right-click with an empty hand to see its status.
+ * <p>Fuel is counted in waves: each fuel item (see {@link WaveSettings#fuel()}) pays for some number of
+ * waves. Right-click with one to add it; sneak-right-click to add the whole stack. Right-click with an
+ * empty hand to see its status.
  *
  * <p>While powered it calls every hostile mob within {@link WardCoreBlockEntity#ATTRACT_RADIUS} blocks to it.
  * If one reaches the core and strikes it, the core shuts off and all of its fuel is lost. Mobs go for a
  * nearby player they can see first, and dig through walls in their way to the core (see
  * {@link com.scryhat.basedefense.entity.ai.WardCoreAttractGoal}).
  *
- * <p>It also summons its own waves of mobs around it while powered (see {@link WardCoreWaves}); the wave
- * count starts over once the core runs out of fuel or is struck.
+ * <p>It also summons its own waves of mobs around it while powered (see {@link WardCoreWaves}), one per
+ * wave of fuel, on a timer. The run ends once the last wave's time is up, or when the core is struck;
+ * the next run starts over from wave 1.
  */
 public class WardCoreBlock extends BaseEntityBlock {
 	public static final BooleanProperty POWERED = BlockStateProperties.POWERED;
@@ -66,7 +68,8 @@ public class WardCoreBlock extends BaseEntityBlock {
 	@Override
 	protected InteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player,
 			InteractionHand hand, BlockHitResult hit) {
-		if (!stack.is(ModTags.WARD_CORE_FUEL)) {
+		WaveSettings.FuelEntry fuel = WaveSettings.get().fuelFor(stack);
+		if (fuel == null) {
 			return InteractionResult.TRY_WITH_EMPTY_HAND;
 		}
 		if (level.isClientSide()) {
@@ -77,7 +80,7 @@ public class WardCoreBlock extends BaseEntityBlock {
 		}
 
 		int wanted = player.isShiftKeyDown() ? stack.getCount() : 1;
-		int added = core.addFuel(wanted);
+		int added = core.addFuel(fuel, wanted);
 		if (added == 0) {
 			player.sendOverlayMessage(Component.translatable("block.basedefense.ward_core.full"));
 			return InteractionResult.FAIL;

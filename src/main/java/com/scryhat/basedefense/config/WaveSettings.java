@@ -16,6 +16,9 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,13 +36,22 @@ public record WaveSettings(
 		double minSpawnDistance,
 		double maxSpawnDistance,
 		int spawnAttempts,
-		List<MobEntry> mobs) {
+		List<MobEntry> mobs,
+		int maxFuelWaves,
+		List<FuelEntry> fuel) {
 
 	/**
 	 * One kind of wave mob: picked {@code weight} times as often as a weight-1 entry, from wave
 	 * {@code fromWave} on.
 	 */
 	public record MobEntry(EntityType<?> type, int weight, int fromWave) {
+	}
+
+	/**
+	 * One kind of fuel: each item pays for {@code waves} waves. If it is added while no run is going, the run
+	 * starts at wave {@code startWave} instead of wave 1 (when that is later).
+	 */
+	public record FuelEntry(Item item, int waves, int startWave) {
 	}
 
 	/** The built-in values; keep in step with the mod's own waves.json. */
@@ -52,7 +64,12 @@ public record WaveSettings(
 			new MobEntry(EntityTypes.WITCH, 2, 7),
 			new MobEntry(EntityTypes.CREEPER, 3, 8),
 			new MobEntry(EntityTypes.ENDERMAN, 2, 12),
-			new MobEntry(EntityTypes.RAVAGER, 1, 15)));
+			new MobEntry(EntityTypes.RAVAGER, 1, 15)),
+			50, List.of(
+			new FuelEntry(Items.REDSTONE, 1, 1),
+			new FuelEntry(Items.AMETHYST_SHARD, 2, 1),
+			new FuelEntry(Items.EMERALD, 5, 1),
+			new FuelEntry(Items.OMINOUS_BOTTLE, 10, 5)));
 
 	public static final Identifier FILE = BaseDefense.id("ward_core/waves.json");
 
@@ -78,6 +95,16 @@ public record WaveSettings(
 		}
 		int earliest = mobs.stream().mapToInt(MobEntry::fromWave).min().orElse(1);
 		return mobs.stream().filter(entry -> entry.fromWave() == earliest).toList();
+	}
+
+	/** What {@code stack} is worth as fuel, or null if the core doesn't take it. */
+	public @Nullable FuelEntry fuelFor(ItemStack stack) {
+		for (FuelEntry entry : fuel) {
+			if (stack.is(entry.item())) {
+				return entry;
+			}
+		}
+		return null;
 	}
 
 	/** Reads the settings again whenever datapacks load. */
@@ -116,8 +143,10 @@ public record WaveSettings(
 		}
 		int spawnAttempts = readInt(json, "spawn_attempts", d.spawnAttempts, 1);
 		List<MobEntry> mobs = readMobs(json, d.mobs);
+		int maxFuelWaves = readInt(json, "max_fuel_waves", d.maxFuelWaves, 1);
+		List<FuelEntry> fuel = readFuel(json, d.fuel);
 		return new WaveSettings(firstWaveDelay, waveInterval, baseWaveSize, waveGrowth, minDistance, maxDistance,
-				spawnAttempts, mobs);
+				spawnAttempts, mobs, maxFuelWaves, fuel);
 	}
 
 	private static int readInt(JsonObject json, String key, int fallback, int min) {
@@ -200,5 +229,44 @@ public record WaveSettings(
 			return null;
 		}
 		return new MobEntry(type.get(), weight, fromWave);
+	}
+
+	/** Reads the fuel list: objects with {@code item}, optional {@code waves} (default 1) and {@code start_wave}. */
+	private static List<FuelEntry> readFuel(JsonObject json, List<FuelEntry> fallback) {
+		JsonElement value = json.get("fuel");
+		if (value == null) {
+			return fallback;
+		}
+		if (!value.isJsonArray()) {
+			BaseDefense.LOGGER.warn("{}: fuel must be a list; using defaults", FILE);
+			return fallback;
+		}
+		List<FuelEntry> fuel = new ArrayList<>();
+		for (JsonElement element : value.getAsJsonArray()) {
+			JsonElement itemElement = element;
+			int waves = 1;
+			int startWave = 1;
+			if (element.isJsonObject()) {
+				JsonObject object = element.getAsJsonObject();
+				itemElement = object.get("item");
+				waves = readInt(object, "waves", 1, 1);
+				startWave = readInt(object, "start_wave", 1, 1);
+			}
+			Optional<Item> item = Optional.empty();
+			if (itemElement != null && itemElement.isJsonPrimitive()) {
+				Identifier id = Identifier.tryParse(itemElement.getAsString());
+				item = id == null ? Optional.empty() : BuiltInRegistries.ITEM.getOptional(id);
+			}
+			if (item.isEmpty() || item.get() == Items.AIR) {
+				BaseDefense.LOGGER.warn("{}: unknown item {} in fuel; skipped", FILE, element);
+				continue;
+			}
+			fuel.add(new FuelEntry(item.get(), waves, startWave));
+		}
+		if (fuel.isEmpty()) {
+			BaseDefense.LOGGER.warn("{}: fuel has no usable entries; using defaults", FILE);
+			return fallback;
+		}
+		return List.copyOf(fuel);
 	}
 }

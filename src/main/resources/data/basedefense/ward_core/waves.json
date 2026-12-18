@@ -55,5 +55,24 @@
 		{ "type": "minecraft:creeper",     "weight": 3,  "from_wave": 8 },
 		{ "type": "minecraft:enderman",    "weight": 2,  "from_wave": 12 },
 		{ "type": "minecraft:ravager",     "weight": 1,  "from_wave": 15 }
+	],
+
+	// Most waves of fuel a core can hold. Default 50.
+	"max_fuel_waves": 50,
+
+	// What the core burns. Fuel is counted in waves: each item pays for that many
+	// waves, one used up as each wave is sent (waves still come on the timer above).
+	// When the fuel runs out, the last wave still gets its full wave_interval, and
+	// the run is over once that is up.
+	//   item:       the item's id.
+	//   waves:      how many waves one item pays for. Default 1.
+	//   start_wave: added while no run is going, the run starts at this wave,
+	//               skipping the easy ones. Default 1.
+	// An item is only taken if all of its waves fit under max_fuel_waves.
+	"fuel": [
+		{ "item": "minecraft:redstone",       "waves": 1 },
+		{ "item": "minecraft:amethyst_shard", "waves": 2 },
+		{ "item": "minecraft:emerald",        "waves": 5 },
+		{ "item": "minecraft:ominous_bottle", "waves": 10, "start_wave": 5 }
 	]
 }

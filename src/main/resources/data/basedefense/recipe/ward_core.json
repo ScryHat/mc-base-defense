@@ -1,12 +1,16 @@
 {
   "type": "minecraft:crafting_shaped",
+  "category": "misc",
   "key": {
-    "D": "minecraft:dirt"
+    "A": "minecraft:amethyst_shard",
+    "E": "minecraft:emerald",
+    "G": "minecraft:gold_ingot",
+    "O": "minecraft:ominous_bottle"
   },
   "pattern": [
-    "DDD",
-    "D D",
-    "DDD"
+    "AEA",
+    "GOG",
+    "AEA"
   ],
   "result": {
     "id": "basedefense:ward_core"
