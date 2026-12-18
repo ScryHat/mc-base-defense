@@ -33,6 +33,9 @@ Each wave the core holds out through banks rewards, better as the run goes on, w
 the run ends, or early if you sneak-right-click the core with an empty hand (fuel left over stays; do it
 again to start a new run). **If a mob strikes the core, the bank and the fuel are both lost.**
 
+Wave mobs are worth more the later they come: each drops extra experience by its wave, and from wave 5
+some drop an emerald (more often later on), however they die.
+
 ## Configuring waves
 Ward Core wave timing, size, spawn ring, mob list, fuel and rewards live in
 `src/main/resources/data/basedefense/ward_core/waves.json`, with each default explained in comments.

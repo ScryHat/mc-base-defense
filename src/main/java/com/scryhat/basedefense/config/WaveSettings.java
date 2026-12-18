@@ -42,7 +42,9 @@ public record WaveSettings(
 		List<MobEntry> mobs,
 		int maxFuelWaves,
 		List<FuelEntry> fuel,
-		List<RewardEntry> rewards) {
+		List<RewardEntry> rewards,
+		double bonusXpPerWave,
+		List<RewardEntry> mobDrops) {
 
 	/**
 	 * One kind of wave mob: picked {@code weight} times as often as a weight-1 entry, from wave
@@ -91,7 +93,16 @@ public record WaveSettings(
 			reward("wave_late", 15, Integer.MAX_VALUE, 1),
 			reward("milestone_5", 5, 5, 1),
 			reward("milestone_10", 10, 10, 1),
-			reward("milestone_15", 15, Integer.MAX_VALUE, 5)));
+			reward("milestone_15", 15, Integer.MAX_VALUE, 5)),
+			0.5, List.of(
+			reward("mob_mid", 5, 9, 1),
+			reward("mob_high", 10, 14, 1),
+			reward("mob_late", 15, Integer.MAX_VALUE, 1)));
+
+	/** Extra experience a mob from wave {@code wave} drops when it dies: {@code round(bonus_xp_per_wave * wave)}. */
+	public int bonusXp(int wave) {
+		return (int) Math.round(bonusXpPerWave * wave);
+	}
 
 	private static RewardEntry reward(String table, int fromWave, int toWave, int every) {
 		return new RewardEntry(ResourceKey.create(Registries.LOOT_TABLE, BaseDefense.id("ward_core/" + table)),
@@ -172,9 +183,11 @@ public record WaveSettings(
 		List<MobEntry> mobs = readMobs(json, d.mobs);
 		int maxFuelWaves = readInt(json, "max_fuel_waves", d.maxFuelWaves, 1);
 		List<FuelEntry> fuel = readFuel(json, d.fuel);
-		List<RewardEntry> rewards = readRewards(json, d.rewards);
+		List<RewardEntry> rewards = readRewards(json, "rewards", d.rewards);
+		double bonusXpPerWave = readDouble(json, "bonus_xp_per_wave", d.bonusXpPerWave, 0.0);
+		List<RewardEntry> mobDrops = readRewards(json, "mob_drops", d.mobDrops);
 		return new WaveSettings(firstWaveDelay, waveInterval, baseWaveSize, waveGrowth, minDistance, maxDistance,
-				spawnAttempts, mobs, maxFuelWaves, fuel, rewards);
+				spawnAttempts, mobs, maxFuelWaves, fuel, rewards, bonusXpPerWave, mobDrops);
 	}
 
 	private static int readInt(JsonObject json, String key, int fallback, int min) {
@@ -299,16 +312,16 @@ public record WaveSettings(
 	}
 
 	/**
-	 * Reads the reward list: objects with {@code loot_table} and optional {@code from_wave} (default 1),
+	 * Reads a list of loot tables by wave ({@code rewards} or {@code mob_drops}): objects with {@code loot_table} and optional {@code from_wave} (default 1),
 	 * {@code to_wave} (default no end) and {@code every} (default 1). An empty list means no rewards.
 	 */
-	private static List<RewardEntry> readRewards(JsonObject json, List<RewardEntry> fallback) {
-		JsonElement value = json.get("rewards");
+	private static List<RewardEntry> readRewards(JsonObject json, String key, List<RewardEntry> fallback) {
+		JsonElement value = json.get(key);
 		if (value == null) {
 			return fallback;
 		}
 		if (!value.isJsonArray()) {
-			BaseDefense.LOGGER.warn("{}: rewards must be a list; using defaults", FILE);
+			BaseDefense.LOGGER.warn("{}: {} must be a list; using defaults", FILE, key);
 			return fallback;
 		}
 		List<RewardEntry> rewards = new ArrayList<>();
@@ -316,7 +329,7 @@ public record WaveSettings(
 			JsonElement table = element.isJsonObject() ? element.getAsJsonObject().get("loot_table") : null;
 			Identifier id = table != null && table.isJsonPrimitive() ? Identifier.tryParse(table.getAsString()) : null;
 			if (id == null) {
-				BaseDefense.LOGGER.warn("{}: reward {} needs a loot_table id; skipped", FILE, element);
+				BaseDefense.LOGGER.warn("{}: {} entry {} needs a loot_table id; skipped", FILE, key, element);
 				continue;
 			}
 			JsonObject object = element.getAsJsonObject();

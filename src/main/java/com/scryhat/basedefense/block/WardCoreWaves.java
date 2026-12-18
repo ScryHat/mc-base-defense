@@ -4,6 +4,7 @@ import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.debug.WardCoreDebug;
 import com.scryhat.basedefense.entity.BuilderSupply;
 import com.scryhat.basedefense.entity.ai.WardCoreAttractGoal;
+import com.scryhat.basedefense.registry.ModAttachments;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -71,7 +72,7 @@ public final class WardCoreWaves {
 		Map<String, Integer> missed = new TreeMap<>();
 		int spawned = 0;
 		for (EntityType<?> type : planned) {
-			if (spawnOne(level, corePos, type, random)) {
+			if (spawnOne(level, corePos, type, wave, random)) {
 				spawned++;
 			} else {
 				missed.merge(BuiltInRegistries.ENTITY_TYPE.getKey(type).toString(), 1, Integer::sum);
@@ -108,7 +109,7 @@ public final class WardCoreWaves {
 		}
 	}
 
-	private static boolean spawnOne(ServerLevel level, BlockPos corePos, EntityType<?> type, RandomSource random) {
+	private static boolean spawnOne(ServerLevel level, BlockPos corePos, EntityType<?> type, int wave, RandomSource random) {
 		WaveSettings settings = WaveSettings.get();
 		for (int attempt = 0; attempt < settings.spawnAttempts(); attempt++) {
 			double angle = random.nextDouble() * Math.PI * 2.0;
@@ -131,6 +132,7 @@ public final class WardCoreWaves {
 			}
 			if (entity instanceof Mob mob) {
 				mob.setPersistenceRequired();
+				mob.setAttached(ModAttachments.WAVE, wave);
 				equip(mob);
 				WardCoreAttractGoal.lure(mob, corePos);
 				return true;

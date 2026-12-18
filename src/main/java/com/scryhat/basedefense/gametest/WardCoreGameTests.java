@@ -3,6 +3,7 @@ package com.scryhat.basedefense.gametest;
 import com.scryhat.basedefense.block.WardCoreBlockEntity;
 import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.debug.WardCoreDebug;
+import com.scryhat.basedefense.registry.ModAttachments;
 import com.scryhat.basedefense.registry.ModBlocks;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,7 +11,10 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -116,6 +120,28 @@ public class WardCoreGameTests {
 		helper.startSequence()
 				.thenWaitUntil(() -> helper.assertValueEqual(core.getWave(), 5, "first wave sent"))
 				.thenSucceed();
+	}
+
+	/** A wave 20 mob drops its bonus experience when it dies; an untagged one doesn't. */
+	@GameTest
+	public void waveMobsDropBonusXp(GameTestHelper helper) {
+		Zombie waveMob = helper.spawn(EntityTypes.ZOMBIE, new BlockPos(1, 1, 1));
+		waveMob.setAttached(ModAttachments.WAVE, 20);
+		Zombie plainMob = helper.spawn(EntityTypes.ZOMBIE, new BlockPos(6, 1, 6));
+		waveMob.kill(helper.getLevel());
+		plainMob.kill(helper.getLevel());
+		helper.assertValueEqual(xpNear(helper, new BlockPos(1, 1, 1)), WaveSettings.get().bonusXp(20), "bonus xp");
+		helper.assertValueEqual(xpNear(helper, new BlockPos(6, 1, 6)), 0, "xp from an untagged mob");
+		for (WaveSettings.RewardEntry entry : WaveSettings.get().mobDrops()) {
+			helper.assertTrue(helper.getLevel().getServer().reloadableRegistries().getLootTable(entry.lootTable())
+					!= LootTable.EMPTY, "missing mob drop table " + entry.lootTable().identifier());
+		}
+		helper.succeed();
+	}
+
+	private static int xpNear(GameTestHelper helper, BlockPos relative) {
+		return helper.getLevel().getEntitiesOfClass(ExperienceOrb.class, new AABB(helper.absolutePos(relative)).inflate(2))
+				.stream().mapToInt(ExperienceOrb::getValue).sum();
 	}
 
 	/** Places a core, fuels it with {@code count} of {@code fuel}, and clears wave mobs every tick. */

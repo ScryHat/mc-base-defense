@@ -99,5 +99,19 @@
 		{ "loot_table": "basedefense:ward_core/milestone_5",  "from_wave": 5,  "to_wave": 5 },
 		{ "loot_table": "basedefense:ward_core/milestone_10", "from_wave": 10, "to_wave": 10 },
 		{ "loot_table": "basedefense:ward_core/milestone_15", "from_wave": 15, "every": 5 }
+	],
+
+	// Extra experience a wave mob drops when it dies, however it dies (traps
+	// count): round(bonus_xp_per_wave * its wave), on top of its usual
+	// experience. With 0.5: wave 1: +1, wave 10: +5, wave 20: +10. Default 0.5.
+	"bonus_xp_per_wave": 0.5,
+
+	// Loot tables a wave mob drops when it dies, on top of its usual loot, chosen
+	// by its wave. Same format as rewards. By default an emerald: 5% of mobs in
+	// waves 5-9, 10% in 10-14, 20% (1-2 emeralds) from 15.
+	"mob_drops": [
+		{ "loot_table": "basedefense:ward_core/mob_mid",  "from_wave": 5,  "to_wave": 9 },
+		{ "loot_table": "basedefense:ward_core/mob_high", "from_wave": 10, "to_wave": 14 },
+		{ "loot_table": "basedefense:ward_core/mob_late", "from_wave": 15 }
 	]
 }
