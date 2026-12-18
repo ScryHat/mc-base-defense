@@ -6,7 +6,10 @@ import com.scryhat.basedefense.mixin.MobAccessor;
 import com.scryhat.basedefense.registry.ModTags;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
@@ -58,6 +61,10 @@ import net.minecraft.world.phys.Vec3;
  * <p>Some mobs handle the blocks in their way differently (see {@link Role}): creepers blow up instead of
  * digging (and at the core instead of striking it), endermen lift blocks out of the way (even mob-proof
  * ones) and set them down nearby, and skeletons hunt players from twice as far but dig at half speed.
+ *
+ * <p>Once a mob starts digging it keeps going: each block in its way comes straight after the last, the
+ * mob stepping forward as the way opens, until nothing is left in its way or it finds a full path to the
+ * core (it rechecks every so often while it digs).
  */
 public class WardCoreAttractGoal extends Goal {
 	/** A lure lasts this long without being refreshed by the core. */
@@ -82,6 +89,8 @@ public class WardCoreAttractGoal extends Goal {
 	/** The mob gives up on a block if it ends up farther than this from it. */
 	private static final double BREAK_REACH_SQR = 3.0 * 3.0;
 	private static final int BREAK_SWING_INTERVAL = 8;
+	/** After clearing the way ahead, ticks the mob gets to step into the gap before it looks for the next block. */
+	private static final int ADVANCE_TICKS = 20;
 
 	/** Path straight to the core only when it is this much inside the mob's follow range. */
 	private static final double PATH_RANGE_MARGIN = 4.0;
@@ -106,8 +115,10 @@ public class WardCoreAttractGoal extends Goal {
 	/** Ticks an enderman carries a lifted block before setting it down. */
 	private static final int ENDERMAN_CARRY_TICKS = 10;
 	/** How far (sideways, and up or down) from itself an enderman sets a lifted block down. */
-	private static final int ENDERMAN_PLACE_RADIUS = 3;
-	private static final int ENDERMAN_PLACE_HEIGHT = 2;
+	private static final int ENDERMAN_PLACE_RADIUS = 6;
+	private static final int ENDERMAN_PLACE_HEIGHT = 3;
+	/** How many of the spots it has dug out a mob remembers, so an enderman doesn't fill its own tunnel back in. */
+	private static final int DUG_MEMORY = 64;
 
 	/** How a mob gets past blocks in its way. */
 	private enum Role {
@@ -148,6 +159,17 @@ public class WardCoreAttractGoal extends Goal {
 	private int breakTicks;
 	private int breakTime;
 	private int lastBreakStage;
+	/** True while the mob is tunnelling: it goes from one block to the next without waiting to get stuck again. */
+	private boolean digging;
+	/** Whether the mob still had a full path to the core when it started tunnelling. */
+	private boolean dugFromFullPath;
+	/** Where the mob stood, and which way it faced (null: straight down), when it picked the block it is on. */
+	private BlockPos digFeet;
+	private Direction digDir;
+	/** Ticks left to step into the gap just cleared; 0 when not stepping. */
+	private int advanceTicks;
+	/** Spots this mob has dug out, oldest first. */
+	private final Set<BlockPos> dugOut = new LinkedHashSet<>();
 	/** Where an enderman lifted the block it is carrying from (it won't put it back there); null if none. */
 	private BlockPos liftedFrom;
 	private int carryTicks;
@@ -244,6 +266,7 @@ public class WardCoreAttractGoal extends Goal {
 		waypoint = null;
 		windup = 0;
 		cancelBreaking();
+		endDigging();
 		if (liftedFrom != null) {
 			setDownCarriedBlock();
 		}
@@ -278,6 +301,7 @@ public class WardCoreAttractGoal extends Goal {
 
 		if (inReach()) {
 			cancelBreaking();
+			endDigging();
 			mob.getLookControl().setLookAt(x, y, z);
 			mob.getNavigation().stop();
 			if (mob instanceof Creeper creeper) {
@@ -297,6 +321,10 @@ public class WardCoreAttractGoal extends Goal {
 			tickBreaking();
 			return;
 		}
+		if (advanceTicks > 0) {
+			tickAdvance();
+			return;
+		}
 
 		mob.getLookControl().setLookAt(x, y, z);
 
@@ -312,13 +340,16 @@ public class WardCoreAttractGoal extends Goal {
 		}
 
 		if (isStuck()) {
-			BlockPos obstacle = liftedFrom != null ? null : findObstacle();
+			boolean onFullPath = isFollowingFullPath();
+			BlockPos obstacle = findObstacle();
 			if (obstacle == null) {
 				resetProgress();
 			} else if (mob instanceof Creeper creeper) {
 				// Creepers don't dig: they blow the wall open (and themselves with it).
 				creeper.ignite();
 			} else {
+				digging = true;
+				dugFromFullPath = onFullPath;
 				startBreaking(obstacle);
 			}
 		}
@@ -396,9 +427,12 @@ public class WardCoreAttractGoal extends Goal {
 			return false;
 		}
 		noProgressTicks++;
+		return noProgressTicks >= (isFollowingFullPath() ? STUCK_TICKS_ON_PATH : STUCK_TICKS);
+	}
+
+	private boolean isFollowingFullPath() {
 		Path path = mob.getNavigation().getPath();
-		boolean followingFullPath = path != null && path.canReach() && !mob.getNavigation().isDone();
-		return noProgressTicks >= (followingFullPath ? STUCK_TICKS_ON_PATH : STUCK_TICKS);
+		return path != null && path.canReach() && !mob.getNavigation().isDone();
 	}
 
 	// --- Digging -------------------------------------------------------------------------------------
@@ -416,8 +450,10 @@ public class WardCoreAttractGoal extends Goal {
 		int dx = corePos.getX() - feet.getX();
 		int dy = corePos.getY() - feet.getY();
 		int dz = corePos.getZ() - feet.getZ();
-		int height = Math.max(1, Mth.ceil(mob.getBbHeight()));
+		int height = mobHeight();
 
+		digFeet = feet;
+		digDir = null;
 		if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) {
 			// Right beside or above/below the core: dig straight down toward it.
 			if (dy < 0 && canBreak(feet.below())) {
@@ -435,10 +471,20 @@ public class WardCoreAttractGoal extends Goal {
 		Direction secondary = xFirst ? (dz != 0 ? zDir : null) : (dx != 0 ? xDir : null);
 
 		BlockPos found = findObstacleToward(feet, primary, dy, height);
+		digDir = primary;
 		if (found == null && secondary != null) {
 			found = findObstacleToward(feet, secondary, dy, height);
+			digDir = secondary;
 		}
 		return found;
+	}
+
+	private int dyToCore(BlockPos feet) {
+		return corePos.getY() - feet.getY();
+	}
+
+	private int mobHeight() {
+		return Math.max(1, Mth.ceil(mob.getBbHeight()));
 	}
 
 	private BlockPos findObstacleToward(BlockPos feet, Direction dir, int dy, int height) {
@@ -521,7 +567,13 @@ public class WardCoreAttractGoal extends Goal {
 		if (!canBreak(breakPos) || !canGrief()
 				|| mob.distanceToSqr(Vec3.atCenterOf(breakPos)) > BREAK_REACH_SQR) {
 			cancelBreaking();
-			resetProgress();
+			endDigging();
+			return;
+		}
+		if (wayOpened()) {
+			// A way through has opened up (the wall is breached, or a door was opened): walk it instead.
+			cancelBreaking();
+			endDigging();
 			return;
 		}
 
@@ -530,11 +582,11 @@ public class WardCoreAttractGoal extends Goal {
 
 		if (role == Role.MOVER) {
 			if (++breakTicks >= breakTime) {
-				lift(breakPos);
+				BlockPos cleared = breakPos;
+				lift(cleared);
 				breakPos = null;
 				breakTicks = 0;
-				resetProgress();
-				repathCooldown = 0;
+				onCleared(cleared);
 			}
 			return;
 		}
@@ -555,10 +607,107 @@ public class WardCoreAttractGoal extends Goal {
 		}
 
 		if (breakTicks >= breakTime) {
-			level.destroyBlock(breakPos, true, mob);
+			BlockPos cleared = breakPos;
+			level.destroyBlock(cleared, true, mob);
 			cancelBreaking();
+			onCleared(cleared);
+		}
+	}
+
+	/**
+	 * Keeps a tunnelling mob going after it clears a block: the rest of the column ahead comes straight
+	 * after, and once that is open the mob steps into it ({@link #tickAdvance}) rather than waiting to get
+	 * stuck again and pathing from scratch.
+	 */
+	private void onCleared(BlockPos cleared) {
+		rememberDug(cleared);
+		if (!digging) {
+			endDigging();
+			return;
+		}
+		if (digDir != null) {
+			BlockPos feet = mob.blockPosition();
+			if (feet.equals(digFeet)) {
+				BlockPos next = findObstacleToward(feet, digDir, dyToCore(feet), mobHeight());
+				if (next != null) {
+					startBreaking(next);
+					return;
+				}
+			}
+		}
+		startAdvance();
+	}
+
+	/** Heads into the gap just opened (or lets the mob drop, after digging down). */
+	private void startAdvance() {
+		advanceTicks = ADVANCE_TICKS;
+		if (digDir == null) {
+			return;
+		}
+		BlockPos front = digFeet.relative(digDir);
+		double x = front.getX() + 0.5;
+		double y = front.getY() + (dyToCore(digFeet) > 0 ? 1 : 0);
+		double z = front.getZ() + 0.5;
+		if (!mob.getNavigation().moveTo(x, y, z, SPEED)) {
+			mob.getMoveControl().setWantedPosition(x, y, z, SPEED);
+		}
+	}
+
+	/**
+	 * Stepping into the gap: as soon as the mob is in a new block (or runs out of time) it picks the next
+	 * block in its way and starts on it. With nothing left in its way, it goes back to walking.
+	 */
+	private void tickAdvance() {
+		advanceTicks--;
+		if (wayOpened()) {
+			endDigging();
+			return;
+		}
+		boolean moved = !mob.blockPosition().equals(digFeet);
+		if (!moved && advanceTicks > 0) {
+			return;
+		}
+		advanceTicks = 0;
+		BlockPos next = findObstacle();
+		if (next != null) {
+			startBreaking(next);
+		} else {
+			endDigging();
+		}
+	}
+
+	/**
+	 * Rechecks the way to the core every so often while tunnelling; true once there is a full path, which
+	 * ends the tunnelling. Not if the mob started tunnelling while it had a full path (one it could not
+	 * actually get along), or it would keep dropping the wall for that same path.
+	 */
+	private boolean wayOpened() {
+		if (!digging || dugFromFullPath || --repathCooldown > 0) {
+			return false;
+		}
+		repathCooldown = adjustedTickDelay(REPATH_INTERVAL);
+		Path path = mob.getNavigation().createPath(corePos.getX() + 0.5, corePos.getY(), corePos.getZ() + 0.5, 1);
+		return path != null && path.canReach();
+	}
+
+	/** Stops tunnelling and goes back to walking, pathing again right away. */
+	private void endDigging() {
+		digging = false;
+		dugFromFullPath = false;
+		advanceTicks = 0;
+		if (corePos != null) {
 			resetProgress();
-			repathCooldown = 0;
+		}
+		repathCooldown = 0;
+	}
+
+	private void rememberDug(BlockPos pos) {
+		dugOut.remove(pos);
+		dugOut.add(pos.immutable());
+		if (dugOut.size() > DUG_MEMORY) {
+			Iterator<BlockPos> oldest = dugOut.iterator();
+			oldest.next();
+			oldest.remove();
 		}
 	}
 
@@ -577,6 +726,10 @@ public class WardCoreAttractGoal extends Goal {
 		if (!(mob instanceof Enderman enderman)) {
 			return;
 		}
+		if (liftedFrom != null) {
+			// Still holding the last block it lifted: set that one down first.
+			setDownCarriedBlock();
+		}
 		Level level = mob.level();
 		BlockState state = level.getBlockState(pos);
 		if (enderman.getCarriedBlock() != null) {
@@ -593,7 +746,9 @@ public class WardCoreAttractGoal extends Goal {
 
 	/**
 	 * Sets the lifted block down at a free spot near the enderman that is no closer to the core than the
-	 * enderman is, so it doesn't wall up its own way. With nowhere to put it, it drops the block as an item.
+	 * enderman is, so it doesn't wall up its own way. It keeps out of the tunnel it has dug when it can;
+	 * deep in a thick wall, where the tunnel is the only room, it puts the block as far back down the
+	 * tunnel as it can reach. With nowhere to put it, it drops the block as an item.
 	 */
 	private void setDownCarriedBlock() {
 		if (!(mob instanceof Enderman enderman) || enderman.getCarriedBlock() == null) {
@@ -620,14 +775,22 @@ public class WardCoreAttractGoal extends Goal {
 		Vec3 core = Vec3.atCenterOf(corePos);
 		double minDistSqr = Math.pow(Math.sqrt(mob.distanceToSqr(core)) + 1.0, 2);
 		List<BlockPos> spots = new ArrayList<>();
+		BlockPos farthestInTunnel = null;
+		double farthestDistSqr = 0.0;
 		for (BlockPos pos : BlockPos.betweenClosed(feet.offset(-ENDERMAN_PLACE_RADIUS, -ENDERMAN_PLACE_HEIGHT, -ENDERMAN_PLACE_RADIUS),
 				feet.offset(ENDERMAN_PLACE_RADIUS, ENDERMAN_PLACE_HEIGHT, ENDERMAN_PLACE_RADIUS))) {
-			if (!pos.equals(liftedFrom) && Vec3.atCenterOf(pos).distanceToSqr(core) >= minDistSqr
-					&& canPlaceAt(level, pos, carried)) {
+			double distSqr = Vec3.atCenterOf(pos).distanceToSqr(core);
+			if (pos.equals(liftedFrom) || distSqr < minDistSqr || !canPlaceAt(level, pos, carried)) {
+				continue;
+			}
+			if (!dugOut.contains(pos)) {
 				spots.add(pos.immutable());
+			} else if (distSqr > farthestDistSqr) {
+				farthestInTunnel = pos.immutable();
+				farthestDistSqr = distSqr;
 			}
 		}
-		return spots.isEmpty() ? null : spots.get(mob.getRandom().nextInt(spots.size()));
+		return spots.isEmpty() ? farthestInTunnel : spots.get(mob.getRandom().nextInt(spots.size()));
 	}
 
 	/** Same test as a vanilla enderman setting a block down: open air on a full, solid block, nobody in the way. */
