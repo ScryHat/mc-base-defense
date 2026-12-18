@@ -3,6 +3,8 @@ package com.scryhat.basedefense.entity.ai;
 import com.scryhat.basedefense.BaseDefense;
 import com.scryhat.basedefense.block.WardCoreBlockEntity;
 import com.scryhat.basedefense.debug.WardCoreDebug;
+import com.scryhat.basedefense.mixin.AbstractSkeletonInvoker;
+import com.scryhat.basedefense.mixin.CreeperAccessor;
 import com.scryhat.basedefense.mixin.MobAccessor;
 import com.scryhat.basedefense.registry.ModTags;
 import java.util.ArrayList;
@@ -33,7 +35,12 @@ import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
@@ -52,6 +59,8 @@ import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -66,6 +75,10 @@ import org.jspecify.annotations.Nullable;
  * core it digs through the blocks in its way (needs the {@code mobGriefing} game rule; blocks in
  * {@link ModTags#WARD_CORE_MOB_PROOF} and unbreakable blocks are never broken). A core beyond the mob's
  * follow range is approached in short legs, without digging, until it is close enough to path to.
+ *
+ * <p>Creepers light their fuse as soon as their blast would reach the core (in range, nothing solid in
+ * between), and that blast knocks the core out; skeletons with a bow shoot at a core they can see within
+ * {@value #ARCHER_SHOOT_RANGE} blocks, and an arrow that hits it knocks it out.
  *
  * <p>Some mobs handle the blocks in their way differently (see {@link Role}): creepers blow up instead of
  * digging, at any wall whatever it is made of (and at the core instead of striking it), endermen lift blocks out of the way (even mob-proof
@@ -145,6 +158,19 @@ public class WardCoreAttractGoal extends Goal {
 	private static final int SIEGE_CANDIDATES = 8;
 	/** Other mobs this much farther from the core than the walls still count when spreading out. */
 	private static final double SIEGE_NEIGHBOUR_MARGIN = 12.0;
+
+	/** How often (in ticks) a creeper or skeleton checks whether it has a clear line to the core. */
+	private static final int LINE_OF_SIGHT_INTERVAL = 5;
+	/** A creeper lights its fuse this much inside its blast radius of the core, in case it gets nudged. */
+	private static final double CREEPER_BLAST_MARGIN = 0.5;
+	/** A skeleton with a bow shoots at a core it can see within this many blocks (about a bow's reach). */
+	private static final double ARCHER_SHOOT_RANGE = 16.0;
+	/** Ticks a skeleton takes to draw before its first shot at the core. */
+	private static final int ARCHER_DRAW_TICKS = 20;
+	/** Ticks between a skeleton's shots at the core. */
+	private static final int ARCHER_SHOT_INTERVAL = 40;
+	/** Arrow speed, the same as a skeleton shooting a player. */
+	private static final float ARROW_SPEED = 1.6F;
 
 	/** Skeletons dig this many times slower than other mobs. */
 	private static final float SKELETON_BREAK_MULTIPLIER = 2.0F;
@@ -228,6 +254,10 @@ public class WardCoreAttractGoal extends Goal {
 	private double siegeBearing;
 	private double siegeRadius;
 	private int siegeRecheck;
+	/** Skeletons: whether the core was in sight at the last check, and ticks to the next shot while shooting. */
+	private boolean seesCore;
+	private boolean shooting;
+	private int shotCooldown;
 	/** Where the mob has recently taken a ramp from, and when (game time). */
 	private final Map<BlockPos, Long> rampsTaken = new HashMap<>();
 	/**
@@ -335,6 +365,7 @@ public class WardCoreAttractGoal extends Goal {
 
 	@Override
 	public void stop() {
+		stopShooting();
 		mob.getNavigation().stop();
 		waypoint = null;
 		siegeTarget = null;
@@ -358,12 +389,14 @@ public class WardCoreAttractGoal extends Goal {
 			return;
 		}
 		if (mob instanceof Creeper creeper && creeper.isIgnited()) {
-			// Lit: hold still until it goes off. A blast in reach of the core knocks the core out. Full
-			// swelling comes two ticks before the explosion, the last moment this goal is sure to run.
+			// Lit: hold still until it goes off. A blast that reaches the core (within its radius, nothing solid
+			// in between) knocks the core out. Full swelling comes two ticks before the explosion, the last
+			// moment this goal is sure to run.
 			mob.getNavigation().stop();
-			if (inReach() && creeper.getSwelling(1.0F) >= 1.0F) {
+			if (creeper.getSwelling(1.0F) >= 1.0F && blastReachesCore(creeper, 0.0)) {
 				if (core.getFuelTicks() > 0) {
-					WardCoreDebug.log("{} blew up at Ward Core {}", WardCoreDebug.describe(mob),
+					WardCoreDebug.log("{} blew up {} blocks from Ward Core {}", WardCoreDebug.describe(mob),
+							String.format("%.1f", Math.sqrt(new AABB(corePos).distanceToSqr(mob.position()))),
 							WardCoreDebug.describe(corePos));
 				}
 				core.onStruck();
@@ -397,6 +430,28 @@ public class WardCoreAttractGoal extends Goal {
 			return;
 		}
 		windup = 0;
+
+		if (mob instanceof Creeper creeper && mob.tickCount % LINE_OF_SIGHT_INTERVAL == 0
+				&& blastReachesCore(creeper, CREEPER_BLAST_MARGIN)) {
+			// Close enough for its blast to reach the core, with nothing in between: no need to get any closer.
+			WardCoreDebug.log("{} lit its fuse in blast range of Ward Core {}", WardCoreDebug.describe(mob),
+					WardCoreDebug.describe(corePos));
+			cancelBreaking();
+			endDigging();
+			mob.getNavigation().stop();
+			creeper.ignite();
+			return;
+		}
+
+		if (role == Role.ARCHER && canShootCore()) {
+			if (breakPos != null || digging) {
+				cancelBreaking();
+				endDigging();
+			}
+			tickShooting(x, y, z);
+			return;
+		}
+		stopShooting();
 
 		if (breakPos != null) {
 			tickBreaking();
@@ -521,6 +576,82 @@ public class WardCoreAttractGoal extends Goal {
 	/** Roughly melee reach: the mob's hitbox, grown by a block sideways, touches the core. */
 	private boolean inReach() {
 		return mob.getBoundingBox().inflate(1.0, 0.5, 1.0).intersects(new AABB(corePos));
+	}
+
+	// --- Creepers blowing up at range, skeletons shooting ------------------------------------------------
+
+	/**
+	 * True when {@code creeper}'s blast, set off where it stands, would reach the core: the core within its
+	 * blast radius less {@code margin}, and nothing solid between the creeper and the core to shield it.
+	 */
+	private boolean blastReachesCore(Creeper creeper, double margin) {
+		double radius = ((CreeperAccessor) creeper).basedefense$getExplosionRadius() * (creeper.isPowered() ? 2.0 : 1.0)
+				- margin;
+		if (radius <= 0.0 || new AABB(corePos).distanceToSqr(creeper.position()) > radius * radius) {
+			return false;
+		}
+		return hasClearLine(creeper.position().add(0.0, creeper.getBbHeight() / 2.0, 0.0));
+	}
+
+	/** True when nothing solid lies between {@code from} and the middle of the core. */
+	private boolean hasClearLine(Vec3 from) {
+		BlockHitResult hit = mob.level().clip(new ClipContext(from, Vec3.atCenterOf(corePos), ClipContext.Block.COLLIDER,
+				ClipContext.Fluid.NONE, mob));
+		return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(corePos);
+	}
+
+	/** Skeletons: true while it holds a bow and can see the core within range (rechecked every few ticks). */
+	private boolean canShootCore() {
+		if (!mob.isHolding(Items.BOW)) {
+			return false;
+		}
+		Vec3 eyes = mob.getEyePosition();
+		if (eyes.distanceToSqr(Vec3.atCenterOf(corePos)) > ARCHER_SHOOT_RANGE * ARCHER_SHOOT_RANGE) {
+			seesCore = false;
+			return false;
+		}
+		if (!shooting || mob.tickCount % LINE_OF_SIGHT_INTERVAL == 0) {
+			seesCore = hasClearLine(eyes);
+		}
+		return seesCore;
+	}
+
+	/** Stands its ground, bow raised, and looses an arrow at the core every so often. */
+	private void tickShooting(double x, double y, double z) {
+		if (!shooting) {
+			shooting = true;
+			shotCooldown = ARCHER_DRAW_TICKS;
+			mob.setAggressive(true);
+			WardCoreDebug.log("{} is shooting at Ward Core {}", WardCoreDebug.describe(mob), WardCoreDebug.describe(corePos));
+		}
+		mob.getNavigation().stop();
+		mob.getLookControl().setLookAt(x, y, z);
+		if (--shotCooldown > 0) {
+			return;
+		}
+		shotCooldown = ARCHER_SHOT_INTERVAL;
+		if (!(mob instanceof AbstractSkeleton skeleton)) {
+			return;
+		}
+		ServerLevel level = getServerLevel(mob);
+		ItemStack weapon = mob.getItemInHand(ProjectileUtil.getWeaponHoldingHand(mob, Items.BOW));
+		ItemStack ammo = mob.getProjectile(weapon);
+		AbstractArrow arrow = ((AbstractSkeletonInvoker) skeleton).basedefense$getArrow(ammo, 1.0F, weapon);
+		double dx = x - mob.getX();
+		double dy = y - arrow.getY();
+		double dz = z - mob.getZ();
+		double flat = Math.sqrt(dx * dx + dz * dz);
+		Projectile.spawnProjectileUsingShoot(arrow, level, ammo, dx, dy + flat * arrow.getTrajectoryCorrectionFactor(), dz,
+				ARROW_SPEED, skeleton.rangedAttackUncertainty(level));
+		mob.playSound(SoundEvents.SKELETON_SHOOT, 1.0F, 1.0F / (mob.getRandom().nextFloat() * 0.4F + 0.8F));
+	}
+
+	private void stopShooting() {
+		if (shooting) {
+			shooting = false;
+			mob.setAggressive(false);
+			repathCooldown = 0;
+		}
 	}
 
 	// --- Travelling from far away -------------------------------------------------------------------
