@@ -490,11 +490,13 @@ public class WardCoreAttractGoal extends Goal {
 	}
 
 	/**
-	 * Endermen can lift mob-proof blocks too, but not ones that hold contents (chests, etc.) or are half of
-	 * a two-block thing (doors, beds), since those can't be carried whole.
+	 * Endermen can lift mob-proof blocks too, but not ones in {@link ModTags#WARD_CORE_ENDERMAN_PROOF}, ones
+	 * that hold contents (chests, etc.) or half of a two-block thing (doors, beds), since those can't be
+	 * carried whole.
 	 */
 	private static boolean canLift(BlockState state) {
-		return !state.hasBlockEntity()
+		return !state.is(ModTags.WARD_CORE_ENDERMAN_PROOF)
+				&& !state.hasBlockEntity()
 				&& !state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
 				&& !state.hasProperty(BlockStateProperties.BED_PART);
 	}

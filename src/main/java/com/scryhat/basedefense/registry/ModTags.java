@@ -15,6 +15,12 @@ public final class ModTags {
 	 * Defined in data/basedefense/tags/block/ward_core_mob_proof.json.
 	 */
 	public static final TagKey<Block> WARD_CORE_MOB_PROOF = TagKey.create(Registries.BLOCK, BaseDefense.id("ward_core_mob_proof"));
+	/**
+	 * Blocks endermen lured by a Ward Core will never lift out of their way. Endermen ignore
+	 * {@link #WARD_CORE_MOB_PROOF}, so they are the counter to walls no other mob can get through; this
+	 * ships empty. Defined in data/basedefense/tags/block/ward_core_enderman_proof.json.
+	 */
+	public static final TagKey<Block> WARD_CORE_ENDERMAN_PROOF = TagKey.create(Registries.BLOCK, BaseDefense.id("ward_core_enderman_proof"));
 
 	/**
 	 * Hostile mobs a Ward Core never calls (e.g. slimes). Add a mob here to stop it being lured.

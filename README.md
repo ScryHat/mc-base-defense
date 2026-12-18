@@ -20,3 +20,9 @@ Ward Core wave timing, size, spawn ring and mob list live in
 `src/main/resources/data/basedefense/ward_core/waves.json`, with each default explained in comments.
 To change them in a world, copy that file into a datapack at `data/basedefense/ward_core/waves.json`
 and run `/reload`.
+
+Which blocks lured mobs can get through is set by block tags, overridable the same way:
+- `data/basedefense/tags/block/ward_core_mob_proof.json`: blocks no mob will dig through.
+  Endermen ignore this list and lift these blocks out of their way.
+- `data/basedefense/tags/block/ward_core_enderman_proof.json`: blocks endermen won't lift either.
+  Empty by default, so endermen are the counter to walls nothing else can get through.
