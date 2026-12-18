@@ -4,5 +4,9 @@
   "block.basedefense.ward_core.full": "Ward Core is full",
   "block.basedefense.ward_core.status.powered": "Ward Core: powered (%s of fuel)",
   "block.basedefense.ward_core.status.no_fuel": "Ward Core: out of fuel",
-  "block.basedefense.ward_core.status.no_sky": "Ward Core: needs a clear view of the sky (%s of fuel)"
+  "block.basedefense.ward_core.status.no_sky": "Ward Core: needs a clear view of the sky (%s of fuel)",
+  "block.basedefense.ward_core.wave_bar.first": "First wave in %s",
+  "block.basedefense.ward_core.wave_bar.first_paused": "First wave: paused (no view of the sky)",
+  "block.basedefense.ward_core.wave_bar.next": "Wave %s · next in %s",
+  "block.basedefense.ward_core.wave_bar.paused": "Wave %s · paused (no view of the sky)"
 }
