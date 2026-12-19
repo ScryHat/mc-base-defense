@@ -1,20 +1,33 @@
 # Base Defense
 
-A Fabric mod for Minecraft 26.4.
+A Minecraft 26.4.1 mod for **Fabric** and **NeoForge**, built from one codebase with
+[Architectury](https://docs.architectury.dev/) (build tooling only: players don't need Architectury API).
 
 ## Requirements
 - JDK 25 (Eclipse Temurin)
 
+## Layout
+- `common/`: the mod itself (blocks, waves, mob AI, commands, data and assets). Plain Minecraft code only: anything
+  loader-specific goes through `com.scryhat.basedefense.platform.Platform`.
+- `fabric/`: the Fabric entrypoint, Fabric API events, data attachments, `fabric.mod.json` and the game tests.
+- `neoforge/`: the NeoForge entrypoint, events, data attachments and `META-INF/neoforge.mods.toml`.
+
 ## Build & run
 ```
-./gradlew build        # jar ends up in build/libs/ as basedefense_<MC version>_fabric_<version>.jar
-./gradlew runClient    # launch Minecraft with the mod loaded
-./gradlew runServer    # launch a dedicated dev server
-./gradlew runGametest  # headless check that the mod loads (datapacks, commands) and its game tests pass
+./gradlew build                # release jars, named basedefense_<MC version>_<loader>_<version>.jar:
+                               #   fabric/build/libs/basedefense_26.4.1_fabric_0.1.0.jar
+                               #   neoforge/build/libs/basedefense_26.4.1_neoforge_0.1.0.jar
+./gradlew :fabric:runClient    # launch Minecraft with the mod on Fabric
+./gradlew :neoforge:runClient  # ... or on NeoForge
+./gradlew :fabric:runServer    # dedicated dev server (also :neoforge:runServer)
+./gradlew :fabric:runGametest  # headless check that the mod loads (datapacks, commands) and its game tests pass
 ```
+The game tests run on Fabric only. The NeoForge dev server (`:neoforge:runServer`) doesn't exit after `stop`:
+close it with Ctrl+C. Real NeoForge servers stop normally.
 
-Versions (Minecraft, Fabric Loader, Fabric API, Loom) live in `gradle.properties`.
-Scaffolded from the official [Fabric example mod](https://github.com/FabricMC/fabric-example-mod).
+Versions (Minecraft, Fabric Loader, Fabric API, NeoForge, Architectury Loom) live in `gradle.properties`.
+On a Minecraft update, check https://docs.architectury.dev/api/getting-started/setup/ for the matching
+Loom and plugin versions.
 
 ## The Ward Core
 Crafted from amethyst shards, emeralds, gold ingots and an ominous bottle:
@@ -38,7 +51,7 @@ some drop an emerald (more often later on), however they die.
 
 ## Configuring waves
 Ward Core wave timing, size, spawn ring, mob list, fuel and rewards live in
-`src/main/resources/data/basedefense/ward_core/waves.json`, with each default explained in comments.
+`common/src/main/resources/data/basedefense/ward_core/waves.json`, with each default explained in comments.
 To change them in a world, copy that file into a datapack at `data/basedefense/ward_core/waves.json`
 and run `/reload`. Reward loot tables are in `data/basedefense/loot_table/ward_core/`, overridable the same way.
 
@@ -53,7 +66,7 @@ Which blocks lured mobs can get through is set by block tags, overridable the sa
 While on, Ward Core events (power, fuel, waves, lured mobs, digging, endermen moving blocks,
 strikes on the core) are logged with a `[debug]` prefix, and wave timers are cut short for testing:
 the first wave comes as soon as a core powers up, then one every 15 seconds. `waves.json` is not
-changed and its timers apply again once debug mode is off. On by default in `runClient`/`runServer`,
+changed and its timers apply again once debug mode is off. On by default in dev runs (`runClient`/`runServer`/`runGametest`),
 off in a normal install; not saved across restarts.
 
 ## Test layouts

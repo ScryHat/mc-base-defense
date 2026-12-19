@@ -1,0 +1,34 @@
+{
+	"schemaVersion": 1,
+	"id": "basedefense",
+	"version": "${version}",
+	"name": "Base Defense",
+	"description": "Craft and power a Ward Core to pull waves of mobs at your base; hold out to bank rewards.",
+	"authors": [
+		"ScryHat"
+	],
+	"contact": {
+		"homepage": "https://github.com/ScryHat/mc-base-defense",
+		"sources": "https://github.com/ScryHat/mc-base-defense"
+	},
+	"license": "All-Rights-Reserved",
+	"icon": "assets/basedefense/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.scryhat.basedefense.fabric.BaseDefenseFabric"
+		],
+		"fabric-gametest": [
+			"com.scryhat.basedefense.fabric.gametest.WardCoreGameTests"
+		]
+	},
+	"mixins": [
+		"basedefense.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4.1",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

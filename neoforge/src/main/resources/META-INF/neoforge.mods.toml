@@ -1,0 +1,32 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "All-Rights-Reserved"
+issueTrackerURL = "https://github.com/ScryHat/mc-base-defense/issues"
+
+[[mods]]
+modId = "basedefense"
+version = "${version}"
+displayName = "Base Defense"
+authors = "ScryHat"
+displayURL = "https://github.com/ScryHat/mc-base-defense"
+iconFile = "assets/basedefense/icon.png"
+description = '''
+Craft and power a Ward Core to pull waves of mobs at your base; hold out to bank rewards.
+'''
+
+[[dependencies.basedefense]]
+modId = "neoforge"
+type = "required"
+versionRange = "[26.4.1,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.basedefense]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.4.1,26.5)"
+ordering = "NONE"
+side = "BOTH"
+
+[[mixins]]
+config = "basedefense.mixins.json"
