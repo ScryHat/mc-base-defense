@@ -15,8 +15,8 @@ A Minecraft 26.4.1 mod for **Fabric** and **NeoForge**, built from one codebase 
 ## Build & run
 ```
 ./gradlew build                # release jars, named basedefense_<MC version>_<loader>_<version>.jar:
-                               #   fabric/build/libs/basedefense_26.4.1_fabric_0.1.0.jar
-                               #   neoforge/build/libs/basedefense_26.4.1_neoforge_0.1.0.jar
+                               #   fabric/build/libs/basedefense_26.4.1_fabric_0.2.0.jar
+                               #   neoforge/build/libs/basedefense_26.4.1_neoforge_0.2.0.jar
 ./gradlew :fabric:runClient    # launch Minecraft with the mod on Fabric
 ./gradlew :neoforge:runClient  # ... or on NeoForge
 ./gradlew :fabric:runServer    # dedicated dev server (also :neoforge:runServer)
