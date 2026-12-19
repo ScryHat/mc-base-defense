@@ -7,7 +7,7 @@ A Fabric mod for Minecraft 26.4.
 
 ## Build & run
 ```
-./gradlew build        # jar ends up in build/libs/
+./gradlew build        # jar ends up in build/libs/ as basedefense_<MC version>_fabric_<version>.jar
 ./gradlew runClient    # launch Minecraft with the mod loaded
 ./gradlew runServer    # launch a dedicated dev server
 ./gradlew runGametest  # headless check that the mod loads (datapacks, commands) and its game tests pass
