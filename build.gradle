@@ -29,12 +29,18 @@ subprojects {
 	java {
 		withSourcesJar()
 
-		sourceCompatibility = JavaVersion.VERSION_25
-		targetCompatibility = JavaVersion.VERSION_25
+		sourceCompatibility = JavaVersion.toVersion(rootProject.java_version)
+		targetCompatibility = JavaVersion.toVersion(rootProject.java_version)
 	}
 
 	tasks.withType(JavaCompile).configureEach {
-		it.options.release = 25
+		it.options.release = rootProject.java_version as int
+	}
+
+	// Same source, same jar bytes: a rebuilt release matches the one already in the catalog.
+	tasks.withType(AbstractArchiveTask).configureEach {
+		preserveFileTimestamps = false
+		reproducibleFileOrder = true
 	}
 }
 
@@ -43,4 +49,12 @@ subprojects {
 // The loader modules use this for their shadowJar (the jar that ships).
 ext.releaseName = { String loader ->
 	"${rootProject.mod_id}_${rootProject.minecraft_version}_${loader}_${rootProject.mod_version}"
+}
+
+// The two jars that ship, staged in build/release for CI to check and publish (.github/catalog.py).
+tasks.register('releaseJars', Sync) {
+	into layout.buildDirectory.dir('release')
+	for (loader in ['fabric', 'neoforge']) {
+		from(project(":${loader}").tasks.named('shadowJar').flatMap { it.archiveFile })
+	}
 }

@@ -29,6 +29,13 @@ Versions (Minecraft, Fabric Loader, Fabric API, NeoForge, Architectury Loom) liv
 On a Minecraft update, check https://docs.architectury.dev/api/getting-started/setup/ for the matching
 Loom and plugin versions.
 
+## Releasing
+CI (`.github/workflows/basedefense.yml`) builds and checks both jars on every push and pull request. To release,
+bump `mod_version` in `gradle.properties`, add a `## <version>` section to `CHANGELOG.md`, and push to `main`:
+CI publishes the jars to [scryhat-mc-mods](https://github.com/ScryHat/scryhat-mc-mods) and updates its READMEs
+and `mod.json` there (`.github/catalog.py`). Pushes that don't bump the version publish nothing. Publishing
+needs the `SCRYHAT_MODS_TOKEN` secret, a token with Contents write on scryhat-mc-mods only.
+
 ## The Ward Core
 Crafted from amethyst shards, emeralds, gold ingots and an ominous bottle:
 ```

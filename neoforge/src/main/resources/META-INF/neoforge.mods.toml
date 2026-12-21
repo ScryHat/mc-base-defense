@@ -17,14 +17,14 @@ Craft and power a Ward Core to pull waves of mobs at your base; hold out to bank
 [[dependencies.basedefense]]
 modId = "neoforge"
 type = "required"
-versionRange = "[26.4.1,)"
+versionRange = "[${neoforge_version},)"
 ordering = "NONE"
 side = "BOTH"
 
 [[dependencies.basedefense]]
 modId = "minecraft"
 type = "required"
-versionRange = "[26.4.1,26.5)"
+versionRange = "[${minecraft_version},26.5)"
 ordering = "NONE"
 side = "BOTH"
 

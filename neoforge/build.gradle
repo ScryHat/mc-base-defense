@@ -38,10 +38,12 @@ dependencies {
 }
 
 processResources {
-	inputs.property 'version', project.version
+	def props = [version: project.version, minecraft_version: rootProject.minecraft_version,
+			neoforge_version: rootProject.neoforge_version]
+	inputs.properties props
 
 	filesMatching('META-INF/neoforge.mods.toml') {
-		expand version: inputs.properties.version
+		expand props
 	}
 }
 
