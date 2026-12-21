@@ -1,12 +1,11 @@
-# Builds and checks both loaders' jars on every push and pull request. A new mod_version that reaches main
-# (or a v<mod_version> tag) is published to ScryHat/scryhat-mc-mods; a version already there is skipped.
+# Builds and checks both loaders' jars on every push and pull request. A new mod_version that reaches this
+# branch (26.2, the Minecraft 26.2 backport) is published to ScryHat/scryhat-mc-mods; a version already there is skipped.
 # Adapted from ScryHat/lockbox's workflow.
 name: Base Defense jars
 
 on:
   push:
     branches: ['**']
-    tags: ['v*']
     paths: &mod_paths
       - 'common/**'
       - 'fabric/**'
@@ -25,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish this version from main to ScryHat/scryhat-mc-mods (skipped if already there)
+        description: Publish this version from the 26.2 branch to ScryHat/scryhat-mc-mods (skipped if already there)
         type: boolean
         default: false
 
@@ -68,8 +67,8 @@ jobs:
     if: >-
       github.repository == 'ScryHat/mc-base-defense' &&
       ((github.event_name == 'push' && !github.event.deleted &&
-        (github.ref == 'refs/heads/main' || github.ref == format('refs/tags/v{0}', needs.build.outputs.version))) ||
-       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish))
+        github.ref == 'refs/heads/26.2') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/26.2' && inputs.publish))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -80,16 +79,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require source on main
-        env:
-          MOD_VERSION: ${{ needs.build.outputs.version }}
+      - name: Require source on the 26.2 branch
         run: |
-          git merge-base --is-ancestor HEAD origin/main
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            test "$GITHUB_REF_NAME" = "v$MOD_VERSION"
-          else
-            test "$GITHUB_REF" = refs/heads/main
-          fi
+          git merge-base --is-ancestor HEAD origin/26.2
+          test "$GITHUB_REF" = refs/heads/26.2
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: basedefense-${{ needs.build.outputs.minecraft }}-${{ needs.build.outputs.version }}

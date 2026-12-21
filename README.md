@@ -1,7 +1,9 @@
 # Base Defense
 
-A Minecraft 26.4.1 mod for **Fabric** and **NeoForge**, built from one codebase with
+A Minecraft 26.2 mod for **Fabric** and **NeoForge**, built from one codebase with
 [Architectury](https://docs.architectury.dev/) (build tooling only: players don't need Architectury API).
+
+This is the `26.2` branch, the backport to Minecraft 26.2. The current Minecraft version is on `main`.
 
 ## Requirements
 - JDK 25 (Eclipse Temurin)
@@ -15,8 +17,8 @@ A Minecraft 26.4.1 mod for **Fabric** and **NeoForge**, built from one codebase 
 ## Build & run
 ```
 ./gradlew build                # release jars, named basedefense_<MC version>_<loader>_<version>.jar:
-                               #   fabric/build/libs/basedefense_26.4.1_fabric_0.2.0.jar
-                               #   neoforge/build/libs/basedefense_26.4.1_neoforge_0.2.0.jar
+                               #   fabric/build/libs/basedefense_26.2_fabric_0.2.0.jar
+                               #   neoforge/build/libs/basedefense_26.2_neoforge_0.2.0.jar
 ./gradlew :fabric:runClient    # launch Minecraft with the mod on Fabric
 ./gradlew :neoforge:runClient  # ... or on NeoForge
 ./gradlew :fabric:runServer    # dedicated dev server (also :neoforge:runServer)
@@ -31,7 +33,7 @@ Loom and plugin versions.
 
 ## Releasing
 CI (`.github/workflows/basedefense.yml`) builds and checks both jars on every push and pull request. To release,
-bump `mod_version` in `gradle.properties`, add a `## <version>` section to `CHANGELOG.md`, and push to `main`:
+bump `mod_version` in `gradle.properties`, add a `## <version>` section to `CHANGELOG.md`, and push to this branch (`26.2`):
 CI publishes the jars to [scryhat-mc-mods](https://github.com/ScryHat/scryhat-mc-mods) and updates its READMEs
 and `mod.json` there (`.github/catalog.py`). Pushes that don't bump the version publish nothing. Publishing
 needs the `SCRYHAT_MODS_TOKEN` secret, a token with Contents write on scryhat-mc-mods only.

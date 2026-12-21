@@ -24,7 +24,7 @@ side = "BOTH"
 [[dependencies.basedefense]]
 modId = "minecraft"
 type = "required"
-versionRange = "[${minecraft_version},26.5)"
+versionRange = "[${minecraft_version},26.3)"
 ordering = "NONE"
 side = "BOTH"
 

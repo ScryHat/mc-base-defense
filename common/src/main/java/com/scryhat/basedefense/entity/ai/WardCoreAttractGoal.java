@@ -34,8 +34,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Creeper;
-import net.minecraft.world.entity.monster.Enderman;
-import net.minecraft.world.entity.monster.RangedAttackMob;
+import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.entity.monster.Witch;
 import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownSplashPotion;
 import net.minecraft.world.effect.MobEffects;
@@ -60,6 +59,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.entity.ai.util.LandRandomPos;
@@ -68,7 +68,6 @@ import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.pathfinder.Node;
@@ -277,7 +276,7 @@ public class WardCoreAttractGoal extends Goal {
 			if (mob instanceof Creeper) {
 				return SAPPER;
 			}
-			if (mob instanceof Enderman) {
+			if (mob instanceof EnderMan) {
 				return MOVER;
 			}
 			if (mob instanceof AbstractSkeleton && !(mob instanceof WitherSkeleton)) {
@@ -588,7 +587,7 @@ public class WardCoreAttractGoal extends Goal {
 			}
 			if (++windup >= ATTACK_WINDUP) {
 				WardCoreDebug.log("{} struck Ward Core {}", WardCoreDebug.describe(mob), WardCoreDebug.describe(corePos));
-				mob.swingForAttack(InteractionHand.MAIN_HAND);
+				mob.swing(InteractionHand.MAIN_HAND);
 				if (role == Role.RAM) {
 					mob.level().broadcastEntityEvent(mob, RAVAGER_ATTACK_EVENT);
 				}
@@ -844,8 +843,8 @@ public class WardCoreAttractGoal extends Goal {
 		double dy = y - arrow.getY();
 		double dz = z - mob.getZ();
 		double flat = Math.sqrt(dx * dx + dz * dz);
-		Projectile.spawnProjectileUsingShoot(arrow, level, ammo, dx, dy + flat * arrow.getTrajectoryCorrectionFactor(), dz,
-				ARROW_SPEED, skeleton.rangedAttackUncertainty(level));
+		Projectile.spawnProjectileUsingShoot(arrow, level, ammo, dx, dy + flat * 0.2, dz,
+				ARROW_SPEED, 14 - level.getDifficulty().getId() * 4);
 		mob.playSound(SoundEvents.SKELETON_SHOOT, 1.0F, 1.0F / (mob.getRandom().nextFloat() * 0.4F + 0.8F));
 	}
 
@@ -1255,10 +1254,10 @@ public class WardCoreAttractGoal extends Goal {
 
 		BlockState state = level.getBlockState(breakPos);
 		if (breakTicks % BREAK_SWING_INTERVAL == 0) {
-			mob.swingForAttack(InteractionHand.MAIN_HAND);
-			BlockSoundSet sounds = state.getSounds(level);
-			sounds.hitSound().ifPresent(hit -> level.playSound(null, breakPos.getX() + 0.5, breakPos.getY() + 0.5,
-					breakPos.getZ() + 0.5, hit, SoundSource.HOSTILE, (sounds.volume() + 1.0F) / 8.0F, sounds.pitch() * 0.5F));
+			mob.swing(InteractionHand.MAIN_HAND);
+			SoundType sounds = state.getSoundType();
+			level.playSound(null, breakPos.getX() + 0.5, breakPos.getY() + 0.5, breakPos.getZ() + 0.5, sounds.getHitSound(),
+					SoundSource.HOSTILE, (sounds.getVolume() + 1.0F) / 8.0F, sounds.getPitch() * 0.5F);
 		}
 
 		breakTicks++;
@@ -1675,9 +1674,9 @@ public class WardCoreAttractGoal extends Goal {
 				broken++;
 			} else {
 				level.destroyBlockProgress(crackId(pos), pos, Math.clamp((int) (damage / hardness * 10.0F), 0, 9));
-				BlockSoundSet sounds = state.getSounds(level);
-				sounds.hitSound().ifPresent(hit -> level.playSound(null, pos.getX() + 0.5, pos.getY() + 0.5,
-						pos.getZ() + 0.5, hit, SoundSource.HOSTILE, sounds.volume(), sounds.pitch() * 0.5F));
+				SoundType sounds = state.getSoundType();
+				level.playSound(null, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, sounds.getHitSound(),
+						SoundSource.HOSTILE, sounds.getVolume(), sounds.getPitch() * 0.5F);
 				cracked++;
 			}
 		}
@@ -1887,10 +1886,9 @@ public class WardCoreAttractGoal extends Goal {
 		double dy = aim.y - mob.getY();
 		double dz = aim.z - mob.getZ();
 		double flat = Math.sqrt(dx * dx + dz * dz);
-		float uncertainty = mob instanceof RangedAttackMob ranged ? ranged.rangedAttackUncertainty(level) : 8.0F;
 		Projectile.spawnProjectileUsingShoot(ThrownSplashPotion::new, level,
 				PotionContents.createItemStack(Items.SPLASH_POTION, potion), mob, dx, dy + flat * 0.2, dz,
-				flat <= 2.0 ? 0.45F : 0.75F, uncertainty);
+				flat <= 2.0 ? 0.45F : 0.75F, 8.0F);
 		if (!mob.isSilent()) {
 			level.playSound(null, mob.getX(), mob.getY(), mob.getZ(), SoundEvents.WITCH_THROW, mob.getSoundSource(), 1.0F,
 					0.8F + mob.getRandom().nextFloat() * 0.4F);
@@ -2167,10 +2165,10 @@ public class WardCoreAttractGoal extends Goal {
 		Level level = mob.level();
 		level.setBlockAndUpdate(pos, placeState);
 		level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(mob, placeState));
-		BlockSoundSet sounds = placeState.getSounds(level);
-		sounds.placeSound().ifPresent(sound -> level.playSound(null, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
-				sound, SoundSource.HOSTILE, (sounds.volume() + 1.0F) / 2.0F, sounds.pitch() * 0.8F));
-		mob.swingForAttack(InteractionHand.OFF_HAND);
+		SoundType sounds = placeState.getSoundType();
+		level.playSound(null, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, sounds.getPlaceSound(),
+				SoundSource.HOSTILE, (sounds.getVolume() + 1.0F) / 2.0F, sounds.getPitch() * 0.8F);
+		mob.swing(InteractionHand.OFF_HAND);
 		BuilderSupply.use(mob, placeItem);
 		WardCoreDebug.log("{} placed {} ({} left)", WardCoreDebug.describe(mob), WardCoreDebug.describe(placeState, pos),
 				BuilderSupply.count(mob, placeItem));
@@ -2185,7 +2183,7 @@ public class WardCoreAttractGoal extends Goal {
 
 	/** The enderman takes the block at {@code pos} into its hands, leaving air behind. */
 	private void lift(BlockPos pos) {
-		if (!(mob instanceof Enderman enderman)) {
+		if (!(mob instanceof EnderMan enderman)) {
 			return;
 		}
 		if (liftedFrom != null) {
@@ -2215,8 +2213,8 @@ public class WardCoreAttractGoal extends Goal {
 	 * tunnel as it can reach. With nowhere to put it, it drops the block as an item.
 	 */
 	private void setDownCarriedBlock() {
-		BlockState carried = mob instanceof Enderman holder ? holder.getCarriedBlock() : null;
-		if (!(mob instanceof Enderman enderman) || carried == null) {
+		BlockState carried = mob instanceof EnderMan holder ? holder.getCarriedBlock() : null;
+		if (!(mob instanceof EnderMan enderman) || carried == null) {
 			liftedFrom = null;
 			return;
 		}

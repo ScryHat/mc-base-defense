@@ -1,6 +1,7 @@
 package com.scryhat.basedefense.debug;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
@@ -12,12 +13,11 @@ import com.scryhat.basedefense.BaseDefense;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
+import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.commands.arguments.blocks.BlockStateArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
-import net.minecraft.commands.suggestions.ServerOnlyCustomSuggestion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -118,50 +118,46 @@ public final class TestLayouts {
 		return layout;
 	}
 
-	/**
-	 * Suggests saved layout names. The command tree only takes suggestions it can describe to the client, so this
-	 * is a server-only suggestion: the client asks the server, which answers from the world's saved layouts.
-	 */
-	private static final ServerOnlyCustomSuggestion LAYOUT_NAME_SUGGESTION = (server, context, builder) -> {
+	/** Suggests saved layout names. The client asks the server, which answers from the world's saved layouts. */
+	private static final SuggestionProvider<CommandSourceStack> LAYOUT_NAMES = (context, builder) -> {
 		String typed = builder.getRemaining();
-		server.getDataStorage().computeIfAbsent(Data.TYPE).layouts.keySet().stream()
+		data(context.getSource()).layouts.keySet().stream()
 				.filter(name -> name.startsWith(typed))
 				.forEach(builder::suggest);
 		return builder.buildFuture();
 	};
-	private static final SuggestionProvider<CommandSourceStack> LAYOUT_NAMES = LAYOUT_NAME_SUGGESTION.toBrigadier();
 
-	public static void registerCommand(CommandDispatcher<CommandSourceStack> dispatcher) {
+	public static void registerCommand(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext buildContext) {
 		dispatcher.register(Commands.literal(BaseDefense.MOD_ID)
 				.requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
 				.then(Commands.literal("layout")
 						.then(Commands.literal("list").executes(TestLayouts::list))
 						.then(Commands.literal("save")
-								.then(Commands.argument("name", StringArgument.word()).suggests(LAYOUT_NAMES)
+								.then(Commands.argument("name", StringArgumentType.word()).suggests(LAYOUT_NAMES)
 										.then(Commands.argument("from", BlockPosArgument.blockPos())
 												.then(Commands.argument("to", BlockPosArgument.blockPos())
 														.executes(TestLayouts::save)))))
 						.then(Commands.literal("load")
-								.then(Commands.argument("name", StringArgument.word()).suggests(LAYOUT_NAMES)
+								.then(Commands.argument("name", StringArgumentType.word()).suggests(LAYOUT_NAMES)
 										.executes(context -> load(context, null))
 										.then(Commands.argument("pos", BlockPosArgument.blockPos())
 												.executes(context -> load(context,
 														BlockPosArgument.getLoadedBlockPos(context, "pos"))))))
 						.then(Commands.literal("convert")
-								.then(Commands.argument("name", StringArgument.word()).suggests(LAYOUT_NAMES)
-										.then(Commands.argument("from", BlockStateArgument.block())
-												.then(Commands.argument("to", BlockStateArgument.block())
+								.then(Commands.argument("name", StringArgumentType.word()).suggests(LAYOUT_NAMES)
+										.then(Commands.argument("from", BlockStateArgument.block(buildContext))
+												.then(Commands.argument("to", BlockStateArgument.block(buildContext))
 														.executes(context -> replace(context, false))))))
 						.then(Commands.literal("swap")
-								.then(Commands.argument("name", StringArgument.word()).suggests(LAYOUT_NAMES)
-										.then(Commands.argument("from", BlockStateArgument.block())
-												.then(Commands.argument("to", BlockStateArgument.block())
+								.then(Commands.argument("name", StringArgumentType.word()).suggests(LAYOUT_NAMES)
+										.then(Commands.argument("from", BlockStateArgument.block(buildContext))
+												.then(Commands.argument("to", BlockStateArgument.block(buildContext))
 														.executes(context -> replace(context, true))))))));
 	}
 
 	private static int save(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
 		CommandSourceStack source = context.getSource();
-		String name = StringArgument.getString(context, "name");
+		String name = StringArgumentType.getString(context, "name");
 		templateId(name); // Checks the name before anything else.
 		BlockPos a = BlockPosArgument.getLoadedBlockPos(context, "from");
 		BlockPos b = BlockPosArgument.getLoadedBlockPos(context, "to");
@@ -188,10 +184,10 @@ public final class TestLayouts {
 	static boolean store(CommandSourceStack source, String name, BlockPos origin, Vec3i size) throws CommandSyntaxException {
 		Identifier id = templateId(name);
 		ServerLevel level = source.getLevel();
-		StructureTemplateManager manager = level.getServer().getStructureTemplateManager();
-		StructureTemplate template = StructureTemplate.createFromWorld(level, origin, size, source.getTextName(), false,
-				java.util.List.of());
-		manager.store(id, template);
+		StructureTemplateManager manager = level.getServer().getStructureManager();
+		StructureTemplate template = manager.getOrCreate(id);
+		template.fillFromWorld(level, origin, size, false, java.util.List.of());
+		template.setAuthor(source.getTextName());
 		if (!manager.save(id)) {
 			source.sendFailure(Component.literal("Could not write layout " + name + " to disk"));
 			return false;
@@ -204,11 +200,11 @@ public final class TestLayouts {
 
 	private static int load(CommandContext<CommandSourceStack> context, @Nullable BlockPos at) throws CommandSyntaxException {
 		CommandSourceStack source = context.getSource();
-		String name = StringArgument.getString(context, "name");
+		String name = StringArgumentType.getString(context, "name");
 		Layout layout = layout(context, name);
 		BlockPos origin = at != null ? at : layout.origin();
 		ServerLevel level = source.getLevel();
-		StructureTemplate template = level.getServer().getStructureTemplateManager().get(templateId(name)).orElse(null);
+		StructureTemplate template = level.getServer().getStructureManager().get(templateId(name)).orElse(null);
 		if (template == null) {
 			source.sendFailure(Component.literal("The blocks for layout " + name + " are missing from the world folder"));
 			return 0;
@@ -225,7 +221,7 @@ public final class TestLayouts {
 	 */
 	private static int replace(CommandContext<CommandSourceStack> context, boolean swap) throws CommandSyntaxException {
 		CommandSourceStack source = context.getSource();
-		String name = StringArgument.getString(context, "name");
+		String name = StringArgumentType.getString(context, "name");
 		Layout layout = layout(context, name);
 		BlockState from = BlockStateArgument.getBlock(context, "from").getState();
 		BlockState to = BlockStateArgument.getBlock(context, "to").getState();

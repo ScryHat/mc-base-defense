@@ -41,6 +41,6 @@ public final class BaseDefenseFabric implements ModInitializer {
 				.register(output -> output.insertAfter(Blocks.BEACON, ModBlocks.WARD_CORE));
 
 		CommandRegistrationCallback.EVENT.register(
-				(dispatcher, registryAccess, environment) -> BaseDefense.registerCommands(dispatcher));
+				(dispatcher, registryAccess, environment) -> BaseDefense.registerCommands(dispatcher, registryAccess));
 	}
 }

@@ -5,9 +5,8 @@ changelog in scryhat-mc-mods. Newest first.
 
 ## 0.2.0
 
-- **NeoForge support**: the first release with a NeoForge jar alongside the Fabric one, both built from the same code.
-- Moved to Minecraft 26.4.1 (from 26.4), the version NeoForge targets.
-- No gameplay changes from 0.1.0: the Ward Core, waves, mobs, rewards and `waves.json` work the same on both loaders.
+- **Minecraft 26.2 backport**, for Fabric and NeoForge.
+- Same gameplay as 0.2.0 for Minecraft 26.4.1: the Ward Core, waves, mobs, rewards and `waves.json` work the same on both loaders.
 - Worlds can't be moved between Fabric and NeoForge and keep the mod's saved data (fuel, banked rewards, layouts).
 
 ## 0.1.0

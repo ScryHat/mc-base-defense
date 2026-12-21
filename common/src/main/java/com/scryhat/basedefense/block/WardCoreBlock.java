@@ -1,5 +1,6 @@
 package com.scryhat.basedefense.block;
 
+import com.mojang.serialization.MapCodec;
 import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.debug.WardCoreDebug;
 import com.scryhat.basedefense.registry.ModBlockEntities;
@@ -50,9 +51,16 @@ import org.jspecify.annotations.Nullable;
 public class WardCoreBlock extends BaseEntityBlock {
 	public static final BooleanProperty POWERED = BlockStateProperties.POWERED;
 
+	private static final MapCodec<WardCoreBlock> CODEC = simpleCodec(WardCoreBlock::new);
+
 	public WardCoreBlock(Properties properties) {
 		super(properties);
 		registerDefaultState(stateDefinition.any().setValue(POWERED, false));
+	}
+
+	@Override
+	protected MapCodec<WardCoreBlock> codec() {
+		return CODEC;
 	}
 
 	@Override

@@ -51,7 +51,8 @@ public final class BaseDefenseNeoForge {
 		IEventBus bus = NeoForge.EVENT_BUS;
 		bus.addListener(AddServerReloadListenersEvent.class,
 				event -> event.addListener(BaseDefense.WAVE_SETTINGS_LISTENER, BaseDefense.waveSettingsListener()));
-		bus.addListener(RegisterCommandsEvent.class, event -> BaseDefense.registerCommands(event.getDispatcher()));
+		bus.addListener(RegisterCommandsEvent.class,
+				event -> BaseDefense.registerCommands(event.getDispatcher(), event.getBuildContext()));
 		bus.addListener(PlayerEvent.PlayerLoggedOutEvent.class,
 				event -> BaseDefense.onPlayerDisconnect(event.getEntity().getUUID()));
 		bus.addListener(ServerStoppedEvent.class, event -> BaseDefense.onServerStopped());
