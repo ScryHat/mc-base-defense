@@ -1,6 +1,7 @@
 package com.scryhat.basedefense.platform;
 
 import com.mojang.serialization.Codec;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What common code needs from the mod loader it runs on. Each loader module installs its implementation
@@ -32,7 +33,7 @@ public interface Platform {
 	}
 
 	final class Holder {
-		private static volatile Platform platform;
+		private static volatile @Nullable Platform platform;
 
 		private Holder() {
 		}

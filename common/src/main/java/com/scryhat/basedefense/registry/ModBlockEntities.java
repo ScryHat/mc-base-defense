@@ -8,7 +8,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 
 public final class ModBlockEntities {
-	/** Set by {@link #register}. */
+	/** Set by {@link #register}, before use; JDT cannot see that, hence "null". */
+	@SuppressWarnings("null")
 	public static BlockEntityType<WardCoreBlockEntity> WARD_CORE;
 
 	private ModBlockEntities() {

@@ -18,7 +18,10 @@ import net.minecraft.world.level.material.MapColor;
  * {@link #registerItems} rather than at class load.
  */
 public final class ModBlocks {
+	// Set before use by the register methods; JDT cannot see that, hence "null".
+	@SuppressWarnings("null")
 	public static Block WARD_CORE;
+	@SuppressWarnings("null")
 	public static Item WARD_CORE_ITEM;
 
 	private ModBlocks() {

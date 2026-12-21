@@ -57,7 +57,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.tags.BlockTags;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LadderBlock;
@@ -949,7 +948,8 @@ public class WardCoreAttractGoal extends Goal {
 				return;
 			}
 			if (siegeTarget == null) {
-				startSiege(direct);
+				// Here direct is non-null: a null path with no siege going returned above.
+				startSiege(Objects.requireNonNull(direct));
 			}
 		}
 		Vec3 target = Objects.requireNonNull(siegeTarget);
@@ -1453,7 +1453,7 @@ public class WardCoreAttractGoal extends Goal {
 	private boolean isHazard(BlockPos pos) {
 		Level level = mob.level();
 		BlockState state = level.getBlockState(pos);
-		return level.getFluidState(pos).is(FluidTags.LAVA) || state.is(BlockTags.FIRE)
+		return state.is(Blocks.LAVA) || state.is(BlockTags.FIRE)
 				|| state.is(Blocks.MAGMA_BLOCK) || state.is(BlockTags.CAMPFIRES);
 	}
 

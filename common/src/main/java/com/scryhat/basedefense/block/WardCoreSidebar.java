@@ -110,7 +110,7 @@ public final class WardCoreSidebar {
 		int oldCount = before == null ? 0 : before.lines().size();
 		for (int i = 0; i < lines.size(); i++) {
 			// The sidebar sorts by score, highest first: score the lines so the first is on top.
-			boolean same = i < oldCount && oldCount == lines.size() && before.lines().get(i).equals(lines.get(i));
+			boolean same = before != null && i < oldCount && oldCount == lines.size() && before.lines().get(i).equals(lines.get(i));
 			if (!same) {
 				player.connection.send(new ClientboundSetScorePacket(lineOwner(i), OBJECTIVE, lines.size() - i,
 						Optional.of(lines.get(i)), Optional.empty()));

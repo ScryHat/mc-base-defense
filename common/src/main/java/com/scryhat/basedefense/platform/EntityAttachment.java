@@ -14,7 +14,7 @@ public interface EntityAttachment<T> {
 	boolean has(Entity entity);
 
 	default T getOrElse(Entity entity, T fallback) {
-		T value = get(entity);
+		@Nullable T value = get(entity);
 		return value == null ? fallback : value;
 	}
 }
