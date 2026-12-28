@@ -963,7 +963,9 @@ public class WardCoreAttractGoal extends Goal {
 		Node end = partial.getEndNode();
 		Vec3 core = Vec3.atCenterOf(corePos);
 		Vec3 from = end != null ? Vec3.atCenterOf(end.asBlockPos()) : mob.position();
-		siegeRadius = Math.max(1.5, horizontalDistance(from, core));
+		// Never farther out than the mob already is: a path up out of a cave under the base can end farther out than
+		// where it starts, and the mob would count as inside the walls at once and start over every tick.
+		siegeRadius = Math.max(1.5, Math.min(horizontalDistance(from, core), horizontalDistance(mob.position(), core)));
 		siegeBearing = pickSiegeBearing(bearingOf(mob.position()), Double.NaN);
 		setSiegeTarget();
 		WardCoreDebug.log("{} found Ward Core {} walled off; spreading out to bearing {}", WardCoreDebug.describe(mob),

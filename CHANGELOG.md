@@ -3,6 +3,10 @@
 Each release needs a `## <version>` section here before it is published: CI copies it into the
 changelog in scryhat-mc-mods. Newest first.
 
+## 0.2.1
+
+- Fixed mobs under a base getting stuck: in a cave below it, they could restart their attack every tick and never dig.
+
 ## 0.2.0
 
 - **Minecraft 26.2 backport**, for Fabric and NeoForge.
