@@ -1,5 +1,7 @@
 package com.scryhat.basedefense.fabric.gametest;
 
+import com.scryhat.basedefense.BlockSounds;
+import com.scryhat.basedefense.Versioned;
 import com.scryhat.basedefense.block.WardCoreBlockEntity;
 import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.debug.WardCoreDebug;
@@ -9,16 +11,18 @@ import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -125,9 +129,9 @@ public class WardCoreGameTests {
 	/** A wave 20 mob drops its bonus experience when it dies; an untagged one doesn't. */
 	@GameTest
 	public void waveMobsDropBonusXp(GameTestHelper helper) {
-		Zombie waveMob = helper.spawn(EntityTypes.ZOMBIE, new BlockPos(1, 1, 1));
+		Mob waveMob = spawn(helper, "zombie", new BlockPos(1, 1, 1));
 		ModAttachments.WAVE.set(waveMob, 20);
-		Zombie plainMob = helper.spawn(EntityTypes.ZOMBIE, new BlockPos(6, 1, 6));
+		Mob plainMob = spawn(helper, "zombie", new BlockPos(6, 1, 6));
 		waveMob.kill(helper.getLevel());
 		plainMob.kill(helper.getLevel());
 		helper.assertValueEqual(xpNear(helper, new BlockPos(1, 1, 1)), WaveSettings.get().bonusXp(20), "bonus xp");
@@ -137,6 +141,53 @@ public class WardCoreGameTests {
 					!= LootTable.EMPTY, "missing mob drop table " + entry.lootTable().identifier());
 		}
 		helper.succeed();
+	}
+
+	/** Saves a layout with the command, digs a hole in it and loads it back. */
+	@GameTest
+	public void layoutCommandsRestoreBlocks(GameTestHelper helper) {
+		BlockPos block = new BlockPos(2, 1, 2);
+		helper.setBlock(block, Blocks.OBSIDIAN);
+		BlockPos from = helper.absolutePos(new BlockPos(1, 1, 1));
+		BlockPos to = helper.absolutePos(new BlockPos(3, 3, 3));
+		run(helper, "basedefense layout save gametest " + coordinates(from) + " " + coordinates(to));
+		helper.setBlock(block, Blocks.AIR);
+		run(helper, "basedefense layout load gametest");
+		helper.assertBlockPresent(Blocks.OBSIDIAN, block);
+		run(helper, "basedefense layout convert gametest minecraft:obsidian minecraft:stone");
+		helper.assertBlockPresent(Blocks.STONE, block);
+		helper.succeed();
+	}
+
+	/** The parts of {@link Versioned} that mobs use while they besiege a core. */
+	@GameTest
+	public void versionedMobActions(GameTestHelper helper) {
+		Mob enderman = spawn(helper, "enderman", new BlockPos(2, 1, 2));
+		helper.assertTrue(Versioned.isEnderman(enderman), "an enderman is one");
+		Versioned.setCarriedBlock(enderman, Blocks.STONE.defaultBlockState());
+		helper.assertTrue(Blocks.STONE.defaultBlockState().equals(Versioned.carriedBlock(enderman)), "carries the block");
+		Mob witch = spawn(helper, "witch", new BlockPos(5, 1, 5));
+		helper.assertFalse(Versioned.isEnderman(witch), "a witch isn't an enderman");
+		helper.assertTrue(Versioned.potionSpread(witch, helper.getLevel()) >= 0.0F, "witches can throw");
+		Versioned.swing(witch, InteractionHand.MAIN_HAND);
+		BlockSounds sounds = Versioned.sounds(Blocks.STONE.defaultBlockState(), helper.getLevel());
+		helper.assertTrue(sounds.hit().isPresent() && sounds.place().isPresent(), "stone has sounds");
+		helper.succeed();
+	}
+
+	private static void run(GameTestHelper helper, String command) {
+		ServerLevel level = helper.getLevel();
+		level.getServer().getCommands().performPrefixedCommand(level.getServer().createCommandSourceStack(), command);
+	}
+
+	private static String coordinates(BlockPos pos) {
+		return pos.getX() + " " + pos.getY() + " " + pos.getZ();
+	}
+
+	/** By id, because the class that holds the entity type constants isn't the same in every Minecraft version. */
+	private static Mob spawn(GameTestHelper helper, String id, BlockPos relative) {
+		return (Mob) helper.spawn(BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.withDefaultNamespace(id)).orElseThrow(),
+				relative);
 	}
 
 	private static int xpNear(GameTestHelper helper, BlockPos relative) {

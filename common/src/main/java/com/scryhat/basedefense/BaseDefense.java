@@ -8,6 +8,7 @@ import com.scryhat.basedefense.debug.TestLayouts;
 import com.scryhat.basedefense.debug.WardCoreDebug;
 import com.scryhat.basedefense.registry.ModAttachments;
 import java.util.UUID;
+import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
@@ -42,9 +43,9 @@ public final class BaseDefense {
 	public static final Identifier WAVE_SETTINGS_LISTENER = id("wave_settings");
 
 	/** Registers the {@code /basedefense} commands. */
-	public static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
+	public static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext buildContext) {
 		WardCoreDebug.registerCommand(dispatcher);
-		TestLayouts.registerCommand(dispatcher);
+		TestLayouts.registerCommand(dispatcher, buildContext);
 		TestForts.registerCommand(dispatcher);
 	}
 

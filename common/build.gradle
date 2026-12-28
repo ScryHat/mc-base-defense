@@ -8,3 +8,11 @@ dependencies {
 	// Anything loader-specific goes through com.scryhat.basedefense.platform.Platform.
 	implementation "net.fabricmc:fabric-loader:${rootProject.fabric_loader_version}"
 }
+
+// What differs between Minecraft versions is in src/mc<version>, named after the first version that uses it; everything
+// else is in src/main.
+sourceSets.main.java.srcDir "src/mc${rootProject.versioned_code}/java"
+
+if (rootProject.hasProperty('old_loot_tables')) {
+	apply from: rootProject.file('gradle/old-loot-tables.gradle')
+}

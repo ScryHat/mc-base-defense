@@ -3,6 +3,11 @@
 Each release needs a `## <version>` section here before it is published: CI copies it into the
 changelog in scryhat-mc-mods. Newest first.
 
+## 0.2.2
+
+- Now for Minecraft 26.1, 26.2, 26.3 and 26.4. One jar per loader covers each version and its patches.
+- Nothing changes in the game from 0.2.1.
+
 ## 0.2.1
 
 - Works on Minecraft 26.4 as well as 26.4.1, with one jar per loader for both.

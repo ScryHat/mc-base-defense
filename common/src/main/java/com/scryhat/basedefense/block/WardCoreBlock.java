@@ -1,5 +1,6 @@
 package com.scryhat.basedefense.block;
 
+import com.mojang.serialization.MapCodec;
 import com.scryhat.basedefense.config.WaveSettings;
 import com.scryhat.basedefense.debug.WardCoreDebug;
 import com.scryhat.basedefense.registry.ModBlockEntities;
@@ -53,6 +54,14 @@ public class WardCoreBlock extends BaseEntityBlock {
 	public WardCoreBlock(Properties properties) {
 		super(properties);
 		registerDefaultState(stateDefinition.any().setValue(POWERED, false));
+	}
+
+	/**
+	 * Required up to Minecraft 26.2, gone (so no {@code @Override}) from 26.3. The game only uses it to describe block
+	 * types in data reports.
+	 */
+	protected MapCodec<WardCoreBlock> codec() {
+		return MapCodec.unit(this);
 	}
 
 	@Override

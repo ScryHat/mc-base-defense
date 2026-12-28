@@ -78,7 +78,7 @@ public final class WardCoreWaves {
 				missed.merge(BuiltInRegistries.ENTITY_TYPE.getKey(type).toString(), 1, Integer::sum);
 			}
 		}
-		level.playSound(null, corePos, SoundEvents.RAID_HORN, SoundSource.HOSTILE, 4.0F, 1.0F);
+		level.playSound(null, corePos, SoundEvents.RAID_HORN.value(), SoundSource.HOSTILE, 4.0F, 1.0F);
 		if (WardCoreDebug.enabled()) {
 			Map<String, Integer> counts = new TreeMap<>();
 			planned.forEach(type -> counts.merge(BuiltInRegistries.ENTITY_TYPE.getKey(type).toString(), 1, Integer::sum));

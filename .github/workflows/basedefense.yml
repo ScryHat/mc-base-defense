@@ -1,6 +1,6 @@
 # Builds and checks both loaders' jars on every push and pull request. A new mod_version that reaches main
 # (or a v<mod_version> tag) is published to ScryHat/scryhat-mc-mods; a version already there is skipped.
-# Adapted from ScryHat/lockbox's workflow.
+# Adapted from ScryHat/travel's workflow.
 name: Base Defense jars
 
 on:
@@ -13,6 +13,7 @@ on:
       - 'neoforge/**'
       - 'gradle/**'
       - 'gradlew*'
+      - 'versions/**'
       - '*.gradle'
       - 'gradle.properties'
       - '.gitattributes'
@@ -35,7 +36,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     outputs:
       version: ${{ steps.check.outputs.version }}
       minecraft: ${{ steps.check.outputs.minecraft }}
@@ -50,31 +51,37 @@ jobs:
           java-version: '25'
           cache: gradle
       - name: Build and stage the release jars
-        run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g build releaseJars
-      - name: Check both jars' metadata
+        run: |
+          for file in versions/*.properties; do
+            ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g \
+              "-Pminecraft=$(basename "$file" .properties)" build releaseJars
+          done
+      - name: Check the jars' metadata
         id: check
         run: python3 .github/catalog.py >> "$GITHUB_OUTPUT"
       - name: Test catalog updates and repeat publication
         run: python3 .github/test_catalog.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: basedefense-${{ steps.check.outputs.minecraft }}-${{ steps.check.outputs.version }}
-          path: build/release/*.jar
+          name: basedefense-${{ steps.check.outputs.version }}
+          path: build/release/*/*.jar
           if-no-files-found: error
           compression-level: 0
 
-  # The jars are built for the first release of a major Minecraft version, and must also work on its newest patch.
+  # The jars are built for the first release of each major Minecraft version, and must also work on its newest patch.
   test:
-    name: test (${{ matrix.minecraft }}, ${{ matrix.loader }})
+    name: test (${{ matrix.minecraft }} ${{ matrix.patch }}, ${{ matrix.loader }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        minecraft: [first release, newest patch]
+        minecraft: ['26.1', '26.2', '26.3', '26.4']  # every file in versions/
+        patch: [first release, newest patch]
         loader: [fabric, neoforge]
     env:
-      PATCH: ${{ matrix.minecraft == 'newest patch' && '-Pnewest_patch' || '' }}
+      MINECRAFT: -Pminecraft=${{ matrix.minecraft }}
+      PATCH: ${{ matrix.patch == 'newest patch' && '-Pnewest_patch' || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -86,7 +93,7 @@ jobs:
           cache: gradle
       - name: Run the game tests
         if: matrix.loader == 'fabric'
-        run: ./gradlew --no-daemon --max-workers=2 $PATCH :fabric:runGametest
+        run: ./gradlew --no-daemon --max-workers=2 $MINECRAFT $PATCH :fabric:runGametest
       - name: Start a server, then stop it
         if: matrix.loader == 'neoforge'
         shell: bash
@@ -98,7 +105,7 @@ jobs:
               sleep 1
             done
             echo stop
-          } | ./gradlew --no-daemon --max-workers=2 $PATCH :neoforge:runServer 2>&1 | tee server.log
+          } | ./gradlew --no-daemon --max-workers=2 $MINECRAFT $PATCH :neoforge:runServer 2>&1 | tee server.log
           grep -q 'Done (' server.log
 
   publish:
@@ -130,7 +137,7 @@ jobs:
           fi
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: basedefense-${{ needs.build.outputs.minecraft }}-${{ needs.build.outputs.version }}
+          name: basedefense-${{ needs.build.outputs.version }}
           path: build/release
       - name: Prepare catalog commit without write credentials
         id: prepare
@@ -146,7 +153,7 @@ jobs:
           fi
           python3 .github/catalog.py --catalog "$RUNNER_TEMP/catalog"
           cd "$RUNNER_TEMP/catalog"
-          git add -- README.md mods/basedefense/README.md mods/basedefense/mod.json "mods/basedefense/$MINECRAFT"
+          git add -- README.md mods/basedefense
           git diff --cached --check
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "basedefense $MOD_VERSION for Minecraft $MINECRAFT (Fabric, NeoForge)"

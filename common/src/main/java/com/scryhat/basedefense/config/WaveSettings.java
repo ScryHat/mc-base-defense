@@ -17,7 +17,6 @@ import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -70,17 +69,23 @@ public record WaveSettings(
 		}
 	}
 
+	/** By id, because the class that holds the entity type constants isn't the same in every Minecraft version. */
+	private static MobEntry mob(String id, int weight, int fromWave) {
+		return new MobEntry(BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.withDefaultNamespace(id)).orElseThrow(),
+				weight, fromWave);
+	}
+
 	/** The built-in values; keep in step with the mod's own waves.json. */
 	public static final WaveSettings DEFAULTS = new WaveSettings(600, 1200, 5, 4.0, 24.0, 40.0, 10, List.of(
-			new MobEntry(EntityTypes.ZOMBIE, 10, 1),
-			new MobEntry(EntityTypes.SKELETON, 6, 3),
-			new MobEntry(EntityTypes.VINDICATOR, 2, 4),
-			new MobEntry(EntityTypes.SPIDER, 5, 5),
-			new MobEntry(EntityTypes.PILLAGER, 3, 6),
-			new MobEntry(EntityTypes.WITCH, 2, 7),
-			new MobEntry(EntityTypes.CREEPER, 3, 8),
-			new MobEntry(EntityTypes.ENDERMAN, 2, 12),
-			new MobEntry(EntityTypes.RAVAGER, 1, 15)),
+			mob("zombie", 10, 1),
+			mob("skeleton", 6, 3),
+			mob("vindicator", 2, 4),
+			mob("spider", 5, 5),
+			mob("pillager", 3, 6),
+			mob("witch", 2, 7),
+			mob("creeper", 3, 8),
+			mob("enderman", 2, 12),
+			mob("ravager", 1, 15)),
 			50, List.of(
 			new FuelEntry(Items.REDSTONE, 1, 1),
 			new FuelEntry(Items.AMETHYST_SHARD, 2, 1),

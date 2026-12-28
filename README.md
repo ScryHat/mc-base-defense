@@ -1,6 +1,6 @@
 # Base Defense
 
-A Minecraft 26.4 mod (26.4.1 included) for **Fabric** and **NeoForge**, built from one codebase with
+A Minecraft 26.1, 26.2, 26.3 and 26.4 mod for **Fabric** and **NeoForge**, built from one codebase with
 [Architectury](https://docs.architectury.dev/) (build tooling only: players don't need Architectury API).
 
 ## Requirements
@@ -11,12 +11,13 @@ A Minecraft 26.4 mod (26.4.1 included) for **Fabric** and **NeoForge**, built fr
   loader-specific goes through `com.scryhat.basedefense.platform.Platform`.
 - `fabric/`: the Fabric entrypoint, Fabric API events, data attachments, `fabric.mod.json` and the game tests.
 - `neoforge/`: the NeoForge entrypoint, events, data attachments and `META-INF/neoforge.mods.toml`.
+- `versions/`: a file for each Minecraft version the mod is released for.
 
 ## Build & run
 ```
-./gradlew build                # release jars, named basedefense_<MC version>_<loader>_<version>.jar:
-                               #   fabric/build/libs/basedefense_26.4_fabric_0.2.1.jar
-                               #   neoforge/build/libs/basedefense_26.4_neoforge_0.2.1.jar
+./gradlew build releaseJars    # release jars, staged in build/release/<MC version>:
+                               #   basedefense_<MC version>_fabric_<version>.jar
+                               #   basedefense_<MC version>_neoforge_<version>.jar
 ./gradlew :fabric:runClient    # launch Minecraft with the mod on Fabric
 ./gradlew :neoforge:runClient  # ... or on NeoForge
 ./gradlew :fabric:runServer    # dedicated dev server (also :neoforge:runServer)
@@ -25,16 +26,29 @@ A Minecraft 26.4 mod (26.4.1 included) for **Fabric** and **NeoForge**, built fr
 The game tests run on Fabric only. The NeoForge dev server (`:neoforge:runServer`) doesn't exit after `stop`:
 close it with Ctrl+C. Real NeoForge servers stop normally.
 
-Base Defense is built for the first release of a major Minecraft version, and the same jars run on its patches (26.4.1).
-Add `-Pnewest_patch` to any run command to use the newest patch instead; CI tests both. When a new patch comes out,
-update the `newest_*` versions in `gradle.properties`. Only if a patch breaks the mod does it need jars of its own.
+These use Minecraft 26.4. Add e.g. `-Pminecraft=26.2` to any of them for another version.
 
-Versions (Minecraft, Fabric Loader, Fabric API, NeoForge, Architectury Loom) live in `gradle.properties`.
+### Minecraft versions
+Each major Minecraft version has a file in `versions/` with the versions of Minecraft, Fabric Loader, Fabric API and
+NeoForge to build with. Its jars are built for the first release of that version and also run on its patches (26.4.1).
+Add `-Pnewest_patch` to any run command to use the newest patch instead; CI tests both. When a new patch comes out,
+update `minecraft_patches` and the `newest_*` versions in the file. Only if a patch breaks the mod does it need jars of
+its own.
+
+Code that differs between Minecraft versions goes through `com.scryhat.basedefense.Versioned`. There is one for each
+group of versions that can share it, in `common/src/mc<first version of the group>/`; `versioned_code` in the version's
+file picks it. Loot tables are written in the format of 26.3 and later, and `gradle/old-loot-tables.gradle` converts
+them for older versions.
+
+To support another major version, add a file to `versions/`, a `Versioned` if none of the existing ones compile, and
+the version to the test matrix in `.github/workflows/basedefense.yml`.
+
+The versions that don't depend on Minecraft's (Architectury Loom and its plugin) live in `gradle.properties`.
 On a Minecraft update, check https://docs.architectury.dev/api/getting-started/setup/ for the matching
 Loom and plugin versions.
 
 ## Releasing
-CI (`.github/workflows/basedefense.yml`) builds and checks both jars on every push and pull request. To release,
+CI (`.github/workflows/basedefense.yml`) builds and checks the jars for every Minecraft version on every push and pull request. To release,
 bump `mod_version` in `gradle.properties`, add a `## <version>` section to `CHANGELOG.md`, and push to `main`:
 CI publishes the jars to [scryhat-mc-mods](https://github.com/ScryHat/scryhat-mc-mods) and updates its READMEs
 and `mod.json` there (`.github/catalog.py`). Pushes that don't bump the version publish nothing. Publishing

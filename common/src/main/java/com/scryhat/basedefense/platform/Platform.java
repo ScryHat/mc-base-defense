@@ -1,6 +1,12 @@
 package com.scryhat.basedefense.platform;
 
 import com.mojang.serialization.Codec;
+import java.util.function.BiFunction;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -19,6 +25,9 @@ public interface Platform {
 	 * Call while the mod is being constructed, so the loader can register it.
 	 */
 	<T> EntityAttachment<T> persistentAttachment(String name, Codec<T> codec);
+
+	/** A block entity type for {@code block}. Minecraft 26.1 has no public way to make one. */
+	<T extends BlockEntity> BlockEntityType<T> blockEntityType(BiFunction<BlockPos, BlockState, T> factory, Block block);
 
 	static Platform get() {
 		Platform platform = Holder.platform;
