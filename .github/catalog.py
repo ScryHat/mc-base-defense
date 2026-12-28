@@ -188,6 +188,9 @@ def publish(catalog, props, jars):
     # Version README: jar table, requirements (from the newest release for this Minecraft), changelog.
     if version_doc.exists():
         details = version_doc.read_text(encoding="utf-8")
+        # Folders first published before one jar covered the patches say they are for this version alone.
+        details = re.sub(rf"(\*\*Minecraft: Java Edition {re.escape(mc)}\*\*)(?: only)?\. ", r"\1 and its patches. ",
+                         details, count=1)
     else:
         details = (f"# {NAME} for Minecraft {mc}\n\nJars in this folder are for **Minecraft: Java Edition {mc}** and its patches. "
                    f"Back to [{NAME}](../README.md).\n\n| Mod version | Fabric | NeoForge |\n|---|---|---|\n\n"
