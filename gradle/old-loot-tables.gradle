@@ -1,0 +1,40 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
+// The loot tables are in the format Minecraft uses since 26.3. This converts the copies in the jars for older versions:
+// a list of functions instead of a modifier, and a list of conditions instead of one.
+
+def oldLoot
+oldLoot = { value ->
+	if (value instanceof List) {
+		return value.collect { oldLoot(it) }
+	}
+	if (!(value instanceof Map)) {
+		return value
+	}
+	return value.collectEntries { key, inner ->
+		if (!(key in ['modifier', 'condition'])) {
+			return [(key): oldLoot(inner)]
+		}
+		if (!(inner instanceof Map)) {
+			throw new GradleException("Can't convert this ${key} for older Minecraft versions: ${inner}")
+		}
+		def kind = key == 'modifier' ? 'function' : 'condition'
+		def converted = [(kind): inner.type]
+		inner.each { name, setting ->
+			if (name != 'type') {
+				converted[name] = oldLoot(setting)
+			}
+		}
+		return [(kind + 's'): [converted]]
+	}
+}
+
+processResources {
+	inputs.file rootProject.file('gradle/old-loot-tables.gradle')
+	doLast {
+		fileTree(destinationDir).matching { include 'data/*/loot_table/**/*.json' }.each { table ->
+			table.setText(JsonOutput.prettyPrint(JsonOutput.toJson(oldLoot(new JsonSlurper().parse(table)))), 'UTF-8')
+		}
+	}
+}

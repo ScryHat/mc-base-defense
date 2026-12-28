@@ -1,4 +1,4 @@
-"""Exercise the publisher against throwaway catalogs, after `./gradlew build releaseJars`."""
+"""Exercise the publisher against throwaway catalogs, after `./gradlew build releaseJars` for each Minecraft version."""
 
 import json
 from pathlib import Path
@@ -25,7 +25,8 @@ Hand-written text that must survive.
 
 class CatalogTest(unittest.TestCase):
     def setUp(self):
-        self.props, self.jars = catalog.validate()
+        self.releases = [catalog.validate(minecraft) for minecraft in catalog.minecraft_versions()]
+        self.props, self.jars = self.releases[0]
         self.mc, self.version = self.props["minecraft_version"], self.props["mod_version"]
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
@@ -38,6 +39,11 @@ class CatalogTest(unittest.TestCase):
 
     def snapshot(self):
         return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    def empty_mod_page(self):
+        self.mod.mkdir()
+        (self.mod / "README.md").write_text(OLD_MOD_README.replace(
+            "| 1.0 | 0.0.1 (latest) | [jar](1.0/basedefense_1.0_fabric_0.0.1.jar) | none | [1.0/](1.0/README.md) |\n", ""))
 
     def test_existing_catalog(self):
         (self.mod / "1.0").mkdir(parents=True)
@@ -59,8 +65,7 @@ class CatalogTest(unittest.TestCase):
         site = json.loads((self.mod / "mod.json").read_text())
         self.assertEqual(list(site["requirements"]), [self.mc, "1.0"])
         self.assertEqual(set(site["requirements"][self.mc]), {"fabric", "neoforge"})
-        newest = self.props["newest_minecraft_version"]
-        self.assertEqual(site.get("worksOn", {}).get(self.mc, []), [newest] if newest != self.mc else [])
+        self.assertEqual(site.get("worksOn", {}).get(self.mc, []), catalog.patches(self.props))
         details = (self.mod / self.mc / "README.md").read_text()
         self.assertIn(f"### {self.version} (", details)
         self.assertIn(f"Works on Minecraft {catalog.supported(self.props)}.", details)
@@ -71,9 +76,7 @@ class CatalogTest(unittest.TestCase):
             self.assertIn(f"[{jar.name}]({jar.name})", details)
 
     def test_new_catalog_repeat_and_refuse(self):
-        (self.mod).mkdir()
-        (self.mod / "README.md").write_text(OLD_MOD_README.replace(
-            "| 1.0 | 0.0.1 (latest) | [jar](1.0/basedefense_1.0_fabric_0.0.1.jar) | none | [1.0/](1.0/README.md) |\n", ""))
+        self.empty_mod_page()
         catalog.publish(self.root, self.props, self.jars)
 
         before = self.snapshot()
@@ -86,6 +89,23 @@ class CatalogTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Bump mod_version"):
             catalog.publish(self.root, self.props, self.jars)
         self.assertEqual(self.snapshot(), before)
+
+
+    def test_every_minecraft_version(self):
+        self.empty_mod_page()
+        for release in self.releases:
+            self.assertFalse(catalog.published(self.root, *release))
+            catalog.publish(self.root, *release)
+        versions = catalog.minecraft_versions()
+        overview = (self.mod / "README.md").read_text()
+        self.assertEqual(overview.count(f"| {self.version} (latest) |"), len(versions))
+        self.assertIn(f"| {', '.join(versions)} | Fabric, NeoForge | {self.version} |",
+                      (self.root / "README.md").read_text())
+        self.assertEqual(list(json.loads((self.mod / "mod.json").read_text())["requirements"]), versions)
+        for props, jars in self.releases:
+            self.assertTrue(catalog.published(self.root, props, jars))
+            details = (self.mod / props["minecraft_version"] / "README.md").read_text()
+            self.assertIn(f"Works on Minecraft {catalog.supported(props)}.", details)
 
 
 if __name__ == "__main__":

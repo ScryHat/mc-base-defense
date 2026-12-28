@@ -16,7 +16,8 @@ loom {
 			name "Game Test"
 			property "fabric-api.gametest"
 			property "fabric-api.gametest.report-file", "${project.layout.buildDirectory.get()}/gametest/report.xml"
-			runDir "build/gametest"
+			// One per version: an older Minecraft can't read a world saved by a newer one.
+			runDir "build/gametest/${rootProject.minecraft_version}"
 		}
 	}
 }
