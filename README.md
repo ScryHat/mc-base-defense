@@ -1,6 +1,6 @@
 # Base Defense
 
-A Minecraft 26.4.1 mod for **Fabric** and **NeoForge**, built from one codebase with
+A Minecraft 26.4 mod (26.4.1 included) for **Fabric** and **NeoForge**, built from one codebase with
 [Architectury](https://docs.architectury.dev/) (build tooling only: players don't need Architectury API).
 
 ## Requirements
@@ -15,8 +15,8 @@ A Minecraft 26.4.1 mod for **Fabric** and **NeoForge**, built from one codebase 
 ## Build & run
 ```
 ./gradlew build                # release jars, named basedefense_<MC version>_<loader>_<version>.jar:
-                               #   fabric/build/libs/basedefense_26.4.1_fabric_0.2.0.jar
-                               #   neoforge/build/libs/basedefense_26.4.1_neoforge_0.2.0.jar
+                               #   fabric/build/libs/basedefense_26.4_fabric_0.2.1.jar
+                               #   neoforge/build/libs/basedefense_26.4_neoforge_0.2.1.jar
 ./gradlew :fabric:runClient    # launch Minecraft with the mod on Fabric
 ./gradlew :neoforge:runClient  # ... or on NeoForge
 ./gradlew :fabric:runServer    # dedicated dev server (also :neoforge:runServer)
@@ -24,6 +24,10 @@ A Minecraft 26.4.1 mod for **Fabric** and **NeoForge**, built from one codebase 
 ```
 The game tests run on Fabric only. The NeoForge dev server (`:neoforge:runServer`) doesn't exit after `stop`:
 close it with Ctrl+C. Real NeoForge servers stop normally.
+
+Base Defense is built for the first release of a major Minecraft version, and the same jars run on its patches (26.4.1).
+Add `-Pnewest_patch` to any run command to use the newest patch instead; CI tests both. When a new patch comes out,
+update the `newest_*` versions in `gradle.properties`. Only if a patch breaks the mod does it need jars of its own.
 
 Versions (Minecraft, Fabric Loader, Fabric API, NeoForge, Architectury Loom) live in `gradle.properties`.
 On a Minecraft update, check https://docs.architectury.dev/api/getting-started/setup/ for the matching

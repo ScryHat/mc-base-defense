@@ -3,6 +3,11 @@
 Each release needs a `## <version>` section here before it is published: CI copies it into the
 changelog in scryhat-mc-mods. Newest first.
 
+## 0.2.1
+
+- Works on Minecraft 26.4 as well as 26.4.1, with one jar per loader for both.
+- Fixed mobs under a base getting stuck: in a cave below it, they could restart their attack every tick and never dig.
+
 ## 0.2.0
 
 - **NeoForge support**: the first release with a NeoForge jar alongside the Fabric one, both built from the same code.
