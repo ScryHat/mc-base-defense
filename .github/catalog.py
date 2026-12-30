@@ -1,11 +1,8 @@
-"""Check the release jars Gradle staged in build/release; optionally add them to a catalog checkout.
+"""Check the release jars Gradle staged in build/release.
 
 There are two jars, one per loader, for each Minecraft version that has a file in versions/.
 
-Without arguments: validate them all and print `version=` and `minecraft=` lines (for $GITHUB_OUTPUT).
-With --published CATALOG: print `published=true|false`: whether all of this version's jars are already there.
-With --catalog CATALOG: copy the jars that aren't there yet into CATALOG/mods/basedefense/<minecraft>/ and update the
-READMEs and mod.json the download site reads. Never commits or pushes.
+Catalog formatting helpers are only for test_catalog.py's temporary fixtures.
 """
 
 import argparse
@@ -254,18 +251,6 @@ def publish(catalog, props, jars):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--catalog", type=Path, help="update this local catalog checkout (no commit, no push)")
-    group.add_argument("--published", type=Path, help="say whether this version is already in this catalog")
-    args = parser.parse_args()
+    argparse.ArgumentParser(description=__doc__).parse_args()
     releases = [validate(minecraft) for minecraft in minecraft_versions()]
-    if args.published:
-        print(f"published={str(all(published(args.published, *release) for release in releases)).lower()}")
-    else:
-        print(f"version={releases[0][0]['mod_version']}")
-        print(f"minecraft={' and '.join(props['minecraft_version'] for props, _ in releases)}")
-    if args.catalog:
-        for release in releases:
-            if not published(args.catalog, *release):
-                publish(args.catalog, *release)
+    print(f"version={releases[0][0]['mod_version']}")
