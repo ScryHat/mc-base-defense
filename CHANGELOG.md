@@ -1,7 +1,7 @@
 # Base Defense releases
 
-Each release needs a `## <version>` section here before it is published: CI copies it into the
-changelog in scryhat-mc-mods. Newest first.
+Keep a `## <version>` section for each version, newest first. Only `release.json` requests a release
+and supplies its published changelog; see [Releasing](README.md#releasing).
 
 ## 0.2.2
 

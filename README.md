@@ -48,11 +48,15 @@ On a Minecraft update, check https://docs.architectury.dev/api/getting-started/s
 Loom and plugin versions.
 
 ## Releasing
-CI (`.github/workflows/basedefense.yml`) builds and checks the jars for every Minecraft version on every push and pull request. To release,
-bump `mod_version` in `gradle.properties`, add a `## <version>` section to `CHANGELOG.md`, and push to `main`:
-CI publishes the jars to [scryhat-mc-mods](https://github.com/ScryHat/scryhat-mc-mods) and updates its READMEs
-and `mod.json` there (`.github/catalog.py`). Pushes that don't bump the version publish nothing. Publishing
-needs the `SCRYHAT_MODS_TOKEN` secret, a token with Contents write on scryhat-mc-mods only.
+Only a push to `main` that adds or changes the root `release.json` requests publication. Set `version` to
+match `mod_version` in `gradle.properties` exactly, set `channel` to `stable` (the only allowed channel), and provide the release
+notes in `changelog`. Keep the matching `## <version>` entry in `CHANGELOG.md` for the local catalog tests.
+A version bump alone, a tag, a manual CI run or a pull request never publishes.
+
+On `main`, `.github/workflows/release.yml` runs the same read-only checks as branch and pull request CI:
+build and validate both jars for each Minecraft version, test catalog fixtures, and run Fabric game tests
+and NeoForge server startup checks on the first and newest patches. Only after all checks pass can the
+[shared ScryHat workflow](https://github.com/ScryHat/scryhat-mc-mods) publish the release.
 
 ## The Ward Core
 Crafted from amethyst shards, emeralds, gold ingots and an ominous bottle:
